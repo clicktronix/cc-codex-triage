@@ -89,7 +89,9 @@ them is a breaking change.
   HEAD/tree.
 - `renew <thread> --by <who> [--rounds N]`: after `CAP_REACHED`, starts a new set of rounds on
   the same thread; `<who>` names the person who authorized it. `N` (1 up to the pinned cap) is
-  the number of rounds authorized; without it the set is the whole cap.
+  the number of rounds authorized; without it the set is the whole cap. The first renewal of a
+  thread accepts any `<who>`; later ones answer `RENEW_REFUSED` (exit 10) unless `<who>` is
+  `owner` or starts with `owner:`.
 - `mode <thread>`: prints `required` or `advisory`; reads only.
 
 | Exit | Meaning |

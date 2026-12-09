@@ -26,6 +26,8 @@ readonly FOOTER="Required review accepts two verdicts: put what a lens would lab
 REQUEST_CHANGES names every blocking finding as path:line, the path from the repository root and in a code span when it has spaces; for something missing, cite the spec line that requires it.
 Leave the worktree as you found it: remove every file a command of yours creates.
 End your message with the verdict ALONE on its own final line — exactly APPROVE or REQUEST_CHANGES."
+# Renewals any `--by` may record; each later one has to name the owner.
+readonly FREE_RENEWALS=1
 readonly INVALID_CLAIM_MSG="INVALID_CLAIM_STATE: inspect saved state; follow the Recovery section of references/required-review.md before resetting this thread"
 
 usage() {
@@ -718,6 +720,12 @@ $FOOTER"
     valid_decimal "${R_COUNT:-0}" 4 || R_COUNT=0
     R_COUNT=$(( ${R_COUNT:-0} + 1 ))
     case "$R_CAP" in [1-7]) ;; *) die 10 "INVALID_CLAIM_STATE: the review loop has no valid cap" ;; esac
+    # Authorization is asked for every renewal, but the first one is the only one an agent can
+    # honestly relay. From the second on the user is asked in person, and `--by` says so: `owner`
+    # or `owner: <how it was given>`. Without that, renewals were unbounded: stokli threads ran to r19.
+    case "$R_BY" in owner|"owner:"*) ;; *)
+      [ "$R_COUNT" -le "$FREE_RENEWALS" ] || die 10 "RENEW_REFUSED: renewal $R_COUNT follows $((R_COUNT - 1)) earlier one(s) and $(round_now) round(s) used so far; the user decides, so pass --by owner (or --by 'owner: <how it was authorized>'). See 'At the cap' in references/required-review.md" ;;
+    esac
     R_ROUNDS="${R_ROUNDS:-$R_CAP}"
     [ "$R_ROUNDS" -le "$R_CAP" ] || die 1 "--rounds must be 1 up to the pinned cap ($R_CAP)"
     { printf 'version=1\nbase_sha=%s\nspec_path=%s\ncap=%s\nstart_round=%s\nattempts=%s\nrenewals=%s\nrenewed_by=%s\ntimestamp=%s\n' \
@@ -725,7 +733,7 @@ $FOOTER"
       | atomic_write "$LOOP_STATE" || exit 1
     rm -f "$CANDIDATE" "$APPROVED" "$STATE_DIR/$THREAD.dispatch-receipt" || die 7 "cannot clear the finished claim"
     write_state RENEWED NONE false "$(head_sha 2>/dev/null || true)" "$(tree_sha 2>/dev/null || true)" "$(round_now)" "budget_renewed_by_$R_COUNT" >/dev/null 2>&1 || true
-    echo "RENEWED $THREAD: renewal $R_COUNT, $R_ROUNDS round(s) authorized by $R_BY, attempts $((R_CAP - R_ROUNDS + 1))..$R_CAP of the pinned cap; base and spec unchanged"
+    echo "RENEWED $THREAD: renewal $R_COUNT, $R_ROUNDS round(s) authorized by $R_BY, attempts $((R_CAP - R_ROUNDS + 1))..$R_CAP of the pinned cap, $(round_now) round(s) used so far; base and spec unchanged"
     ;;
 
   reset)

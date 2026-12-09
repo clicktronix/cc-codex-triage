@@ -124,6 +124,11 @@ Pass `--rounds N` (1 up to the pinned cap) when the user authorized a number of 
 authorized rounds on a cap of 5 run as attempts 4 and 5. Without it `renew` restarts the count
 at the whole pinned cap, so name that number when you ask. `renew` is accepted at
 `CAP_REACHED`, and for a used-up cap whose recorded approval no longer covers the candidate.
+The first renewal of a thread may name anyone; every later one is refused (`RENEW_REFUSED`)
+unless `--by` is `owner` or `owner: <how it was authorized>`, and that is for the user to say
+in person, not for the orchestrator to write on its own. The cap resets with each renewal, so
+`/status` shows `renewals` and the total `rounds` run; a review that keeps coming back at the
+cap is a spec or design question for the user, not another set of rounds.
 A `begin` refused at the cap leaves a recorded approval in place. Reuse a decision already
 given. The cap belongs to the contract of base and spec, so a second thread name on them is
 refused; resetting the thread loses the pinned contract, and `/thread-new` is for a

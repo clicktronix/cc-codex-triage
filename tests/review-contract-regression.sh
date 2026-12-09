@@ -418,6 +418,27 @@ ROUT="$("$STATE" renew renew-idle --by owner 2>&1)"; RRC=$?
   && ok "a repeated renew grants nothing and says so" || bad "idle second renew rc=$RRC out=$ROUT renewals=$(field "$SD/renew-idle.review-loop" renewals)"
 "$STATE" reset renew-idle >/dev/null 2>&1
 
+echo "== renewals past the first need the owner, and the total stays visible =="
+begin renew-ceiling 1
+append_reply renew-ceiling REQUEST_CHANGES
+"$STATE" record renew-ceiling "$CLAIM" >/dev/null 2>&1
+"$STATE" renew renew-ceiling --by orchestrator >/dev/null 2>&1
+begin renew-ceiling 1
+append_reply renew-ceiling REQUEST_CHANGES
+"$STATE" record renew-ceiling "$CLAIM" >/dev/null 2>&1
+ROUT="$("$STATE" renew renew-ceiling --by orchestrator 2>&1)"; RRC=$?
+[[ "$RRC" -eq 10 && "$ROUT" == *RENEW_REFUSED*owner* && "$(field "$SD/renew-ceiling.review-loop" renewals)" == 1 \
+  && "$(field "$SD/renew-ceiling.review-state" status)" == CAP_REACHED ]] \
+  && ok "a second renewal named by anyone but the owner is refused and renews nothing" \
+  || bad "second renew by orchestrator rc=$RRC out=$ROUT"
+SOUT="$("$STATUS")"
+[[ "$SOUT" == *"renew-ceiling"*"renewals=1"*"rounds=2"* ]] \
+  && ok "status shows renewals and the rounds used across them" || bad "status omitted renewals: $SOUT"
+ROUT="$("$STATE" renew renew-ceiling --by "owner: approved in chat" 2>&1)"; RRC=$?
+[[ "$RRC" -eq 0 && "$ROUT" == RENEWED* && "$ROUT" == *"2 round(s) used so far"* && "$(field "$SD/renew-ceiling.review-loop" renewals)" == 2 ]] \
+  && ok "the owner's second renewal is accepted and reports the rounds used so far" || bad "owner renew rc=$RRC out=$ROUT"
+"$STATE" reset renew-ceiling >/dev/null 2>&1
+
 echo "== a renewal can be sized to what was authorized =="
 begin renew-sized 3
 for _ in 1 2 3; do

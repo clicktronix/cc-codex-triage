@@ -66,6 +66,12 @@ for STATE_FILE in "$STATE_DIR"/*.review-state; do
     CAP_REACHED) echo "      round limit reached; see \"At the cap\" in references/required-review.md" ;;
     PENDING) echo "      one required-review round is claimed" ;;
   esac
+  # The cap resets on every renewal, so only the total shows how long the review has run.
+  if [ -f "$STATE_DIR/$NAME.review-loop" ]; then
+    printf '      attempts=%s/%s renewals=%s rounds=%s\n' \
+      "$(field_value "$STATE_DIR/$NAME.review-loop" attempts)" "$(field_value "$STATE_DIR/$NAME.review-loop" cap)" \
+      "$(field_value "$STATE_DIR/$NAME.review-loop" renewals)" "$(bash "$SELF_DIR/round-counter.sh" "$STATE_DIR/$NAME.rounds")"
+  fi
 done
 [ "$ANY" = 1 ] || echo "  (none)"
 
