@@ -36,12 +36,11 @@ else
   echo "  codex CLI   : NOT FOUND on PATH"
 fi
 
-# A configuration Codex cannot load fails `login status` too, which reads as "not logged in".
 if CONFIG_ERR="$(bash "$SELF_DIR/codex-config.sh")"; then
-  CONFIG_FILE="$(printf '%s\n' "${CONFIG_ERR#*: }" | sed 's/:[0-9][0-9]*:[0-9][0-9]*:.*$//')"
-  echo "  codex config : ERROR - Codex cannot load its configuration, so reviews fail until it is fixed"
+  echo "  codex config : ERROR"
   echo "      $CONFIG_ERR"
-  echo "      file: $CONFIG_FILE"
+  CONFIG_FILE="$(printf '%s\n' "${CONFIG_ERR#*: }" | sed -n 's/^\(.*\):[0-9][0-9]*:[0-9][0-9]*:.*$/\1/p')"
+  [ -z "$CONFIG_FILE" ] || echo "      file: $CONFIG_FILE"
 fi
 
 echo

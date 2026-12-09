@@ -26,7 +26,7 @@ readonly FOOTER="Required review accepts two verdicts: put what a lens would lab
 REQUEST_CHANGES names every blocking finding as path:line, the path from the repository root and in a code span when it has spaces; for something missing, cite the spec line that requires it.
 Leave the worktree as you found it: remove every file a command of yours creates.
 End your message with the verdict ALONE on its own final line — exactly APPROVE or REQUEST_CHANGES."
-# Renewals any `--by` may record; each later one has to name the owner.
+# Renewals that accept any `--by`.
 readonly FREE_RENEWALS=1
 readonly INVALID_CLAIM_MSG="INVALID_CLAIM_STATE: inspect saved state; follow the Recovery section of references/required-review.md before resetting this thread"
 
@@ -717,14 +717,14 @@ $FOOTER"
     [ -f "$LOOP_STATE" ] || die 10 "INVALID_CLAIM_STATE: no review loop to renew"
     R_BASE="$(field "$LOOP_STATE" base_sha)"; R_SPEC="$(field "$LOOP_STATE" spec_path)"
     R_CAP="$(field "$LOOP_STATE" cap)"; R_COUNT="$(field "$LOOP_STATE" renewals)"
-    valid_decimal "${R_COUNT:-0}" 4 || R_COUNT=0
-    R_COUNT=$(( ${R_COUNT:-0} + 1 ))
+    R_COUNT="${R_COUNT:-0}"
+    valid_decimal "$R_COUNT" 7 || die 10 "$INVALID_CLAIM_MSG"
+    R_COUNT=$((R_COUNT + 1))
+    valid_decimal "$R_COUNT" 7 || die 10 "RENEW_REFUSED: renewal limit reached"
     case "$R_CAP" in [1-7]) ;; *) die 10 "INVALID_CLAIM_STATE: the review loop has no valid cap" ;; esac
-    # Authorization is asked for every renewal, but the first one is the only one an agent can
-    # honestly relay. From the second on the user is asked in person, and `--by` says so: `owner`
-    # or `owner: <how it was given>`. Without that, renewals were unbounded: stokli threads ran to r19.
+    # From the second renewal, `--by` must identify the owner.
     case "$R_BY" in owner|"owner:"*) ;; *)
-      [ "$R_COUNT" -le "$FREE_RENEWALS" ] || die 10 "RENEW_REFUSED: renewal $R_COUNT follows $((R_COUNT - 1)) earlier one(s) and $(round_now) round(s) used so far; the user decides, so pass --by owner (or --by 'owner: <how it was authorized>'). See 'At the cap' in references/required-review.md" ;;
+      [ "$R_COUNT" -le "$FREE_RENEWALS" ] || die 10 "RENEW_REFUSED: renewal $R_COUNT requires owner authorization ($(round_now) total rounds). Once authorized, pass --by owner or --by 'owner: <authorization>'." ;;
     esac
     R_ROUNDS="${R_ROUNDS:-$R_CAP}"
     [ "$R_ROUNDS" -le "$R_CAP" ] || die 1 "--rounds must be 1 up to the pinned cap ($R_CAP)"

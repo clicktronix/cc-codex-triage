@@ -632,8 +632,7 @@ UUID_RE='^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
 fail_with_diag() {
   local code="$1"; shift
   tail -c 65536 "$JSONL_FILE" > "$DIAG_FILE" 2>/dev/null || true
-  # A configuration Codex cannot load fails every call the same way: say so before the generic text.
-  bash "$SELF_DIR/codex-config.sh" >&2 || true
+  grep -m1 '^Error loading configuration' "$JSONL_FILE" >&2 2>/dev/null || true
   printf '%s\n' "$@" >&2
   echo "Diagnostics saved to: $DIAG_FILE" >&2
   exit "$code"

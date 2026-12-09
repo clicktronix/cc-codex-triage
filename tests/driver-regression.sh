@@ -28,6 +28,7 @@ cat > "$T/bin/codex" <<'STUB'
 # FAKE_CODEX_NOEOL=1    write the reply WITHOUT a trailing newline. The real CLI can
 #                       do this, so the producer must not join it to the separator.
 # `codex login status`: FAKE_CODEX_CONFIG_ERR=<detail> fails it the way an invalid config.toml does.
+# FAKE_CODEX_EXEC_CONFIG_ERR=<detail> makes `codex exec` fail the same way.
 if [[ "${1:-}" == login ]]; then
   if [[ -n "${FAKE_CODEX_CONFIG_ERR:-}" ]]; then echo "Error loading configuration: $FAKE_CODEX_CONFIG_ERR" >&2; exit 1; fi
   echo "Logged in using ChatGPT"; exit 0
@@ -40,6 +41,7 @@ for a in "$@"; do
 done
 # record argv so tests can assert the driver forwarded flags to codex
 printf '%s\0' "$@" > "${FAKE_CODEX_ARGV:-/dev/null}"
+[[ -z "${FAKE_CODEX_EXEC_CONFIG_ERR:-}" ]] || { echo "Error loading configuration: $FAKE_CODEX_EXEC_CONFIG_ERR" >&2; exit 1; }
 # FAKE_CODEX_ENVDUMP=<path>: record the environment codex was handed, so a test
 # can assert what the driver did NOT pass on to it.
 [[ -n "${FAKE_CODEX_ENVDUMP:-}" ]] && env > "$FAKE_CODEX_ENVDUMP"
@@ -374,12 +376,12 @@ SZ="$(wc -c < "$SD/a6.last-error.jsonl" 2>/dev/null | tr -d ' ')"
 echo "== a Codex configuration that does not load is named, not reported as a generic failure =="
 rm -rf "$SD"
 CFG_DETAIL="$REPO/.codex/config.toml:1:1: invalid transport"
-FAKE_CODEX_EXIT=1 FAKE_CODEX_CONFIG_ERR="$CFG_DETAIL" run cfg1
+FAKE_CODEX_EXEC_CONFIG_ERR="$CFG_DETAIL" run cfg1
 [[ "$RC" -eq 3 && "$(cat "$T/err")" == *"Error loading configuration: $CFG_DETAIL"* ]] \
   && ok "the failed dispatch prints Codex's configuration error with the file path" || bad "config error not surfaced (rc=$RC err=$(cat "$T/err"))"
-FAKE_CODEX_EXIT=1 run cfg2
+FAKE_CODEX_EXIT=1 FAKE_CODEX_CONFIG_ERR="$CFG_DETAIL" run cfg2
 [[ "$RC" -eq 3 && "$(cat "$T/err")" != *"Error loading configuration"* ]] \
-  && ok "a failure with a loadable configuration is not blamed on it" || bad "generic failure misattributed (rc=$RC)"
+  && ok "a failed exec is not blamed on a configuration only the login probe rejects" || bad "generic failure misattributed (rc=$RC)"
 
 echo "== success removes the previous last-error diag =="
 FAKE_CODEX_EXIT=7 run a7

@@ -443,6 +443,20 @@ ROUT="$("$STATE" renew renew-ceiling --by "owner: approved in chat" 2>&1)"; RRC=
   && ok "the owner's second renewal is accepted and reports the rounds used so far" || bad "owner renew rc=$RRC out=$ROUT"
 "$STATE" reset renew-ceiling >/dev/null 2>&1
 
+echo "== a stored renewal count is bounded like the round counter =="
+begin renew-count 1
+append_reply renew-count REQUEST_CHANGES
+"$STATE" record renew-count "$CLAIM" >/dev/null 2>&1
+sed 's/^renewals=.*/renewals=12345/' "$SD/renew-count.review-loop" > "$T/loop" && cp "$T/loop" "$SD/renew-count.review-loop"
+ROUT="$("$STATE" renew renew-count --by orchestrator 2>&1)"; RRC=$?
+[[ "$RRC" -eq 10 && "$ROUT" == *RENEW_REFUSED* ]] \
+  && ok "a large stored count is not reset to one" || bad "renew after count 12345 rc=$RRC out=$ROUT"
+sed 's/^renewals=.*/renewals=abc/' "$SD/renew-count.review-loop" > "$T/loop" && cp "$T/loop" "$SD/renew-count.review-loop"
+ROUT="$("$STATE" renew renew-count --by owner 2>&1)"; RRC=$?
+[[ "$RRC" -eq 10 && "$ROUT" == *INVALID_CLAIM_STATE* ]] \
+  && ok "an unreadable stored count is refused, not read as zero" || bad "renew after count abc rc=$RRC out=$ROUT"
+"$STATE" reset renew-count >/dev/null 2>&1
+
 echo "== a renewal can be sized to what was authorized =="
 begin renew-sized 3
 for _ in 1 2 3; do
@@ -978,6 +992,9 @@ SOUT="$(FAKE_CODEX_CONFIG_ERR="$CFG_DETAIL" "$STATUS" 2>&1)"; SRC=$?
 [[ "$SRC" -eq 0 && "$SOUT" == *"codex config : ERROR"* && "$SOUT" == *"Error loading configuration: $CFG_DETAIL"* && "$SOUT" == *"file: $REPO/.codex/config.toml"* ]] \
   && ok "status reports a configuration that fails to load, with Codex's line and the file" \
   || bad "status hid the config error rc=$SRC: $SOUT"
+SOUT="$(FAKE_CODEX_CONFIG_ERR="config defines permission profiles but no default_permissions" "$STATUS" 2>&1)"
+[[ "$SOUT" == *"codex config : ERROR"* && "$SOUT" == *"no default_permissions"* && "$SOUT" != *"file:"* ]] \
+  && ok "a configuration error without a file location prints no file line" || bad "pathless config error got a file line: $SOUT"
 SOUT="$("$STATUS" 2>&1)"
 [[ "$SOUT" != *"codex config"* ]] && ok "status says nothing about a configuration that loads" || bad "status invented a config error: $SOUT"
 
