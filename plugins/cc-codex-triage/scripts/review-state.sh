@@ -157,7 +157,7 @@ write_state() { # status verdict eligible head tree round reason
     | atomic_write "$REVIEW_STATE"
 }
 write_loop_state() { # base spec cap start attempts — renewals recorded by `renew` are carried over
-  # A renewals line that is present stays as it is; only a record that predates the field starts at 0.
+  # Preserve the stored value, including an empty value. Default an absent field to zero for compatibility.
   if grep -q '^renewals=' "$LOOP_STATE" 2>/dev/null; then _renewals="$(field "$LOOP_STATE" renewals)"; else _renewals=0; fi
   _renewed_by="$(field "$LOOP_STATE" renewed_by)"
   printf 'version=1\nbase_sha=%s\nspec_path=%s\ncap=%s\nstart_round=%s\nattempts=%s\nrenewals=%s\nrenewed_by=%s\ntimestamp=%s\n' \

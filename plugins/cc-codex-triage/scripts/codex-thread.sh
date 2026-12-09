@@ -632,7 +632,7 @@ UUID_RE='^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
 fail_with_diag() {
   local code="$1"; shift
   tail -c 65536 "$JSONL_FILE" > "$DIAG_FILE" 2>/dev/null || true
-  grep -m1 -A1 -E '^Error loading (configuration|config\.toml)' "$JSONL_FILE" >&2 2>/dev/null || true
+  grep -m1 -A1 '^Error' "$JSONL_FILE" >&2 2>/dev/null || true
   printf '%s\n' "$@" >&2
   echo "Diagnostics saved to: $DIAG_FILE" >&2
   exit "$code"

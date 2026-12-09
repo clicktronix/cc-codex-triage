@@ -29,7 +29,8 @@ cat > "$T/bin/codex" <<'STUB'
 #                       do this, so the producer must not join it to the separator.
 # `codex login status`: FAKE_CODEX_CONFIG_ERR=<detail> fails it the way an invalid config.toml does.
 # FAKE_CODEX_EXEC_CONFIG_ERR=<detail> supplies a diagnostic for failed `codex exec`; with
-# FAKE_CODEX_EXEC_CONFIG_HEADER=1 it is the two-line form: a header, then the detail.
+# FAKE_CODEX_EXEC_CONFIG_HEADER=1 it is the two-line form: a header, then the detail; with
+# FAKE_CODEX_EXEC_CONFIG_PLAIN=1 it is "Error: <detail>".
 if [[ "${1:-}" == login ]]; then
   if [[ -n "${FAKE_CODEX_CONFIG_ERR:-}" ]]; then echo "Error loading configuration: $FAKE_CODEX_CONFIG_ERR" >&2; exit 1; fi
   echo "Logged in using ChatGPT"; exit 0
@@ -43,7 +44,8 @@ done
 # record argv so tests can assert the driver forwarded flags to codex
 printf '%s\0' "$@" > "${FAKE_CODEX_ARGV:-/dev/null}"
 if [[ -n "${FAKE_CODEX_EXEC_CONFIG_ERR:-}" ]]; then
-  if [[ -n "${FAKE_CODEX_EXEC_CONFIG_HEADER:-}" ]]; then printf 'Error loading config.toml:\n%s\n' "$FAKE_CODEX_EXEC_CONFIG_ERR" >&2
+  if [[ -n "${FAKE_CODEX_EXEC_CONFIG_PLAIN:-}" ]]; then echo "Error: $FAKE_CODEX_EXEC_CONFIG_ERR" >&2
+  elif [[ -n "${FAKE_CODEX_EXEC_CONFIG_HEADER:-}" ]]; then printf 'Error loading config.toml:\n%s\n' "$FAKE_CODEX_EXEC_CONFIG_ERR" >&2
   else echo "Error loading configuration: $FAKE_CODEX_EXEC_CONFIG_ERR" >&2; fi
   exit 1
 fi
@@ -387,6 +389,9 @@ FAKE_CODEX_EXEC_CONFIG_ERR="$CFG_DETAIL" run cfg1
 FAKE_CODEX_EXEC_CONFIG_HEADER=1 FAKE_CODEX_EXEC_CONFIG_ERR="$REPO/.codex/config.toml: expected a value" run cfg3
 [[ "$RC" -eq 3 && "$(cat "$T/err")" == *"Error loading config.toml:"*"$REPO/.codex/config.toml: expected a value"* ]] \
   && ok "the two-line Codex error header and its location line are both forwarded" || bad "two-line config error lost (rc=$RC err=$(cat "$T/err"))"
+FAKE_CODEX_EXEC_CONFIG_PLAIN=1 FAKE_CODEX_EXEC_CONFIG_ERR="config defines permission profiles but no default_permissions" run cfg4
+[[ "$RC" -eq 3 && "$(cat "$T/err")" == *"Error: config defines permission profiles"* ]] \
+  && ok "a plain 'Error:' config message is forwarded" || bad "plain config error lost (rc=$RC err=$(cat "$T/err"))"
 FAKE_CODEX_EXIT=1 FAKE_CODEX_CONFIG_ERR="$CFG_DETAIL" run cfg2
 [[ "$RC" -eq 3 && "$(cat "$T/err")" != *"Error loading configuration"* ]] \
   && ok "a failed exec is not blamed on a configuration only the login probe rejects" || bad "generic failure misattributed (rc=$RC)"
