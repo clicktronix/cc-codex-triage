@@ -156,8 +156,8 @@ write_state() { # status verdict eligible head tree round reason
     "$1" "$2" "$3" "$4" "$5" "$_base" "$_spec" "$_cap" "$_start" "$_claim" "$6" "$7" "$(timestamp)" \
     | atomic_write "$REVIEW_STATE"
 }
-write_loop_state() { # base spec cap start attempts — renewals recorded by `renew` are carried over
-  # Preserve the stored value, including an empty value. Default an absent field to zero for compatibility.
+write_loop_state() { # base spec cap start attempts
+  # Keep the stored renewal count as is, even when empty; a missing field means 0.
   if grep -q '^renewals=' "$LOOP_STATE" 2>/dev/null; then _renewals="$(field "$LOOP_STATE" renewals)"; else _renewals=0; fi
   _renewed_by="$(field "$LOOP_STATE" renewed_by)"
   printf 'version=1\nbase_sha=%s\nspec_path=%s\ncap=%s\nstart_round=%s\nattempts=%s\nrenewals=%s\nrenewed_by=%s\ntimestamp=%s\n' \
@@ -724,9 +724,8 @@ $FOOTER"
     R_COUNT=$((R_COUNT + 1))
     valid_decimal "$R_COUNT" 7 || die 10 "RENEW_REFUSED: renewal limit reached"
     case "$R_CAP" in [1-7]) ;; *) die 10 "INVALID_CLAIM_STATE: the review loop has no valid cap" ;; esac
-    # From the second renewal, `--by` must identify the owner.
     case "$R_BY" in owner|"owner:"*) ;; *)
-      [ "$R_COUNT" -le "$FREE_RENEWALS" ] || die 10 "RENEW_REFUSED: renewal $R_COUNT requires owner authorization ($(round_now) total rounds). Once authorized, pass --by owner or --by 'owner: <authorization>'." ;;
+      [ "$R_COUNT" -le "$FREE_RENEWALS" ] || die 10 "RENEW_REFUSED: renewal $R_COUNT needs the owner; pass --by owner or --by 'owner: <authorization>' ($(round_now) rounds used so far)" ;;
     esac
     R_ROUNDS="${R_ROUNDS:-$R_CAP}"
     [ "$R_ROUNDS" -le "$R_CAP" ] || die 1 "--rounds must be 1 up to the pinned cap ($R_CAP)"

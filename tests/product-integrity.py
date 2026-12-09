@@ -95,7 +95,7 @@ class ProductIntegrity(unittest.TestCase):
         args = ('begin', 'review', '--base', self.base, '--spec', 'spec.md')
         self.env['VERDICT'] = 'subject.py:1 fix this\nREQUEST_CHANGES'
         for renewal in (1, 2):
-            # The second renewal is the user's own call and says so; the first may name anyone.
+            # The second renewal is the owner's own call and says so; the first may name anyone.
             owner = "Иван (on-call), #14" if renewal == 1 else "owner: Иван (on-call), #14"
             for n in range(1, 8):
                 claim = self.gate(*args)

@@ -380,21 +380,21 @@ FAKE_CODEX_EXIT=7 FAKE_CODEX_BIGERR=1 run a6
 SZ="$(wc -c < "$SD/a6.last-error.jsonl" 2>/dev/null | tr -d ' ')"
 [[ -n "$SZ" && "$SZ" -gt 0 && "$SZ" -le 65536 ]] && ok "diag capped ($SZ bytes <= 65536)" || bad "diag size: ${SZ:-missing}"
 
-echo "== a Codex configuration that does not load is named, not reported as a generic failure =="
+echo "== a Codex configuration error is printed on a failed dispatch =="
 rm -rf "$SD"
 CFG_DETAIL="$REPO/.codex/config.toml:1:1: invalid transport"
 FAKE_CODEX_EXEC_CONFIG_ERR="$CFG_DETAIL" run cfg1
 [[ "$RC" -eq 3 && "$(cat "$T/err")" == *"Error loading configuration: $CFG_DETAIL"* ]] \
-  && ok "the failed dispatch prints Codex's configuration error with the file path" || bad "config error not surfaced (rc=$RC err=$(cat "$T/err"))"
+  && ok "the failed dispatch prints Codex's config error with the file path" || bad "config error not printed (rc=$RC err=$(cat "$T/err"))"
 FAKE_CODEX_EXEC_CONFIG_HEADER=1 FAKE_CODEX_EXEC_CONFIG_ERR="$REPO/.codex/config.toml: expected a value" run cfg3
 [[ "$RC" -eq 3 && "$(cat "$T/err")" == *"Error loading config.toml:"*"$REPO/.codex/config.toml: expected a value"* ]] \
-  && ok "the two-line Codex error header and its location line are both forwarded" || bad "two-line config error lost (rc=$RC err=$(cat "$T/err"))"
+  && ok "the two-line Codex error header and its location line are printed" || bad "two-line config error not printed (rc=$RC err=$(cat "$T/err"))"
 FAKE_CODEX_EXEC_CONFIG_PLAIN=1 FAKE_CODEX_EXEC_CONFIG_ERR="config defines permission profiles but no default_permissions" run cfg4
 [[ "$RC" -eq 3 && "$(cat "$T/err")" == *"Error: config defines permission profiles"* ]] \
-  && ok "a plain 'Error:' config message is forwarded" || bad "plain config error lost (rc=$RC err=$(cat "$T/err"))"
+  && ok "a plain 'Error:' config message is printed" || bad "plain config error not printed (rc=$RC err=$(cat "$T/err"))"
 FAKE_CODEX_EXIT=1 FAKE_CODEX_CONFIG_ERR="$CFG_DETAIL" run cfg2
 [[ "$RC" -eq 3 && "$(cat "$T/err")" != *"Error loading configuration"* ]] \
-  && ok "a failed exec is not blamed on a configuration only the login probe rejects" || bad "generic failure misattributed (rc=$RC)"
+  && ok "an exec failure is not blamed on a config that only `login status` rejects" || bad "generic failure misattributed (rc=$RC)"
 
 echo "== success removes the previous last-error diag =="
 FAKE_CODEX_EXIT=7 run a7
