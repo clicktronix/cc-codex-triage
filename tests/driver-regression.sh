@@ -27,6 +27,11 @@ cat > "$T/bin/codex" <<'STUB'
 # FAKE_CODEX_NOUUID=1   exit 0 but emit no recognizable session UUID.
 # FAKE_CODEX_NOEOL=1    write the reply WITHOUT a trailing newline. The real CLI can
 #                       do this, so the producer must not join it to the separator.
+# `codex login status`: FAKE_CODEX_CONFIG_ERR=<detail> fails it the way an invalid config.toml does.
+if [[ "${1:-}" == login ]]; then
+  if [[ -n "${FAKE_CODEX_CONFIG_ERR:-}" ]]; then echo "Error loading configuration: $FAKE_CODEX_CONFIG_ERR" >&2; exit 1; fi
+  echo "Logged in using ChatGPT"; exit 0
+fi
 out=""
 prev=""
 for a in "$@"; do
@@ -365,6 +370,16 @@ FAKE_CODEX_EXIT=7 FAKE_CODEX_BIGERR=1 run a6
 [[ "$RC" -eq 3 ]] && ok "oversized-stderr failure -> exit 3" || bad "bigerr rc=$RC"
 SZ="$(wc -c < "$SD/a6.last-error.jsonl" 2>/dev/null | tr -d ' ')"
 [[ -n "$SZ" && "$SZ" -gt 0 && "$SZ" -le 65536 ]] && ok "diag capped ($SZ bytes <= 65536)" || bad "diag size: ${SZ:-missing}"
+
+echo "== a Codex configuration that does not load is named, not reported as a generic failure =="
+rm -rf "$SD"
+CFG_DETAIL="$REPO/.codex/config.toml:1:1: invalid transport"
+FAKE_CODEX_EXIT=1 FAKE_CODEX_CONFIG_ERR="$CFG_DETAIL" run cfg1
+[[ "$RC" -eq 3 && "$(cat "$T/err")" == *"Error loading configuration: $CFG_DETAIL"* ]] \
+  && ok "the failed dispatch prints Codex's configuration error with the file path" || bad "config error not surfaced (rc=$RC err=$(cat "$T/err"))"
+FAKE_CODEX_EXIT=1 run cfg2
+[[ "$RC" -eq 3 && "$(cat "$T/err")" != *"Error loading configuration"* ]] \
+  && ok "a failure with a loadable configuration is not blamed on it" || bad "generic failure misattributed (rc=$RC)"
 
 echo "== success removes the previous last-error diag =="
 FAKE_CODEX_EXIT=7 run a7

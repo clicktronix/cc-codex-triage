@@ -162,6 +162,9 @@ controls follow [Claude Code skill frontmatter](https://code.claude.com/docs/en/
 ## Prerequisites
 
 - `codex` CLI on `PATH`. `/status` shows its version.
+  A `config.toml` Codex cannot load makes `codex login status` fail like a missing login;
+  `/status` reports it as `codex config : ERROR` with Codex's error line and the file, and a
+  failed dispatch prints the same line first.
 - `~/.codex/config.toml` configured for an authorized model.
 - Python 3.8+ (typed JSON events, process-group supervision); a missing interpreter exits 2 before dispatch.
 - `setsid` or the Python fallback handles long-dispatch handoff.

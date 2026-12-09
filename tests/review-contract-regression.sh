@@ -18,6 +18,10 @@ mkdir -p "$T/bin"
 cat > "$T/bin/codex" <<'STUB'
 #!/usr/bin/env bash
 if [ "${1:-}" = --version ]; then echo 'codex-cli 0.149.1'; exit 0; fi
+if [ "${1:-}" = login ]; then
+  [ -z "${FAKE_CODEX_CONFIG_ERR:-}" ] || { echo "Error loading configuration: $FAKE_CODEX_CONFIG_ERR" >&2; exit 1; }
+  echo "Logged in using ChatGPT"; exit 0
+fi
 out=""; prev=""
 for arg in "$@"; do
   [ "$prev" = -o ] && out="$arg"
@@ -968,6 +972,14 @@ SOUT="$("$STATUS")"
 [[ "$SOUT" == *"race"*"status=PENDING"* ]] \
   && ok "status makes an in-flight required round visible" \
   || bad "status omitted pending round: $SOUT"
+
+CFG_DETAIL="$REPO/.codex/config.toml:1:1: invalid transport"
+SOUT="$(FAKE_CODEX_CONFIG_ERR="$CFG_DETAIL" "$STATUS" 2>&1)"; SRC=$?
+[[ "$SRC" -eq 0 && "$SOUT" == *"codex config : ERROR"* && "$SOUT" == *"Error loading configuration: $CFG_DETAIL"* && "$SOUT" == *"file: $REPO/.codex/config.toml"* ]] \
+  && ok "status reports a configuration that fails to load, with Codex's line and the file" \
+  || bad "status hid the config error rc=$SRC: $SOUT"
+SOUT="$("$STATUS" 2>&1)"
+[[ "$SOUT" != *"codex config"* ]] && ok "status says nothing about a configuration that loads" || bad "status invented a config error: $SOUT"
 
 rm -rf "$SD"
 SOUT="$("$STATUS" 2>"$T/err")"; SRC=$?
