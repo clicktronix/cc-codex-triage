@@ -157,9 +157,11 @@ write_state() { # status verdict eligible head tree round reason
     | atomic_write "$REVIEW_STATE"
 }
 write_loop_state() { # base spec cap start attempts — renewals recorded by `renew` are carried over
-  _renewals="$(field "$LOOP_STATE" renewals)"; _renewed_by="$(field "$LOOP_STATE" renewed_by)"
+  # A renewals line that is present stays as it is; only a record that predates the field starts at 0.
+  if grep -q '^renewals=' "$LOOP_STATE" 2>/dev/null; then _renewals="$(field "$LOOP_STATE" renewals)"; else _renewals=0; fi
+  _renewed_by="$(field "$LOOP_STATE" renewed_by)"
   printf 'version=1\nbase_sha=%s\nspec_path=%s\ncap=%s\nstart_round=%s\nattempts=%s\nrenewals=%s\nrenewed_by=%s\ntimestamp=%s\n' \
-    "$1" "$2" "$3" "$4" "$5" "${_renewals:-0}" "$_renewed_by" "$(timestamp)" | atomic_write "$LOOP_STATE"
+    "$1" "$2" "$3" "$4" "$5" "$_renewals" "$_renewed_by" "$(timestamp)" | atomic_write "$LOOP_STATE"
 }
 is_required() { [ -f "$LOOP_STATE" ] || [ -f "$CANDIDATE" ] || [ -f "$REVIEW_STATE" ] || [ -f "$PREPARED" ]; }
 # A claim is prepared in its journal first, so an interrupted begin can be repeated: loop, candidate
@@ -717,7 +719,7 @@ $FOOTER"
     [ -f "$LOOP_STATE" ] || die 10 "INVALID_CLAIM_STATE: no review loop to renew"
     R_BASE="$(field "$LOOP_STATE" base_sha)"; R_SPEC="$(field "$LOOP_STATE" spec_path)"
     R_CAP="$(field "$LOOP_STATE" cap)"; R_COUNT="$(field "$LOOP_STATE" renewals)"
-    R_COUNT="${R_COUNT:-0}"
+    grep -q '^renewals=' "$LOOP_STATE" || R_COUNT=0
     valid_decimal "$R_COUNT" 7 || die 10 "$INVALID_CLAIM_MSG"
     R_COUNT=$((R_COUNT + 1))
     valid_decimal "$R_COUNT" 7 || die 10 "RENEW_REFUSED: renewal limit reached"

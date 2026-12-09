@@ -39,7 +39,7 @@ fi
 if CONFIG_ERR="$(bash "$SELF_DIR/codex-config.sh")"; then
   echo "  codex config : ERROR"
   echo "      $CONFIG_ERR"
-  CONFIG_FILE="$(printf '%s\n' "${CONFIG_ERR#*: }" | sed -n 's/^\(.*\):[0-9][0-9]*:[0-9][0-9]*:.*$/\1/p')"
+  CONFIG_FILE="$(printf '%s\n' "${CONFIG_ERR#*: }" | sed -n 's/^\(\/[^:]*\):[0-9][0-9]*:[0-9][0-9]*:.*$/\1/p')"
   [ -z "$CONFIG_FILE" ] || echo "      file: $CONFIG_FILE"
 fi
 

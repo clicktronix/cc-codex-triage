@@ -455,7 +455,20 @@ sed 's/^renewals=.*/renewals=abc/' "$SD/renew-count.review-loop" > "$T/loop" && 
 ROUT="$("$STATE" renew renew-count --by owner 2>&1)"; RRC=$?
 [[ "$RRC" -eq 10 && "$ROUT" == *INVALID_CLAIM_STATE* ]] \
   && ok "an unreadable stored count is refused, not read as zero" || bad "renew after count abc rc=$RRC out=$ROUT"
+sed 's/^renewals=.*/renewals=/' "$SD/renew-count.review-loop" > "$T/loop" && cp "$T/loop" "$SD/renew-count.review-loop"
+ROUT="$("$STATE" renew renew-count --by orchestrator 2>&1)"; RRC=$?
+[[ "$RRC" -eq 10 && "$ROUT" == *INVALID_CLAIM_STATE* ]] \
+  && ok "an empty stored count is refused, not read as zero" || bad "renew after empty count rc=$RRC out=$ROUT"
 "$STATE" reset renew-count >/dev/null 2>&1
+begin renew-empty 3
+append_reply renew-empty REQUEST_CHANGES
+"$STATE" record renew-empty "$CLAIM" >/dev/null 2>&1
+sed 's/^renewals=.*/renewals=/' "$SD/renew-empty.review-loop" > "$T/loop" && cp "$T/loop" "$SD/renew-empty.review-loop"
+begin renew-empty 3
+grep -qx 'renewals=' "$SD/renew-empty.review-loop" \
+  && ok "a loop rewrite keeps an empty count empty" || bad "loop rewrite turned the count into $(field "$SD/renew-empty.review-loop" renewals)"
+"$STATE" abort renew-empty dispatch-failure "$CLAIM" >/dev/null 2>&1
+"$STATE" reset renew-empty >/dev/null 2>&1
 
 echo "== a renewal can be sized to what was authorized =="
 begin renew-sized 3
@@ -995,6 +1008,9 @@ SOUT="$(FAKE_CODEX_CONFIG_ERR="$CFG_DETAIL" "$STATUS" 2>&1)"; SRC=$?
 SOUT="$(FAKE_CODEX_CONFIG_ERR="config defines permission profiles but no default_permissions" "$STATUS" 2>&1)"
 [[ "$SOUT" == *"codex config : ERROR"* && "$SOUT" == *"no default_permissions"* && "$SOUT" != *"file:"* ]] \
   && ok "a configuration error without a file location prints no file line" || bad "pathless config error got a file line: $SOUT"
+SOUT="$(FAKE_CODEX_CONFIG_ERR='legacy profile = "work:1:2:old" is not supported' "$STATUS" 2>&1)"
+[[ "$SOUT" == *"codex config : ERROR"* && "$SOUT" != *"file:"* ]] \
+  && ok "coordinates inside the message are not a file location" || bad "message text printed as a file: $SOUT"
 SOUT="$("$STATUS" 2>&1)"
 [[ "$SOUT" != *"codex config"* ]] && ok "status says nothing about a configuration that loads" || bad "status invented a config error: $SOUT"
 
