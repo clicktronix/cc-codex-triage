@@ -94,8 +94,9 @@ class ProductIntegrity(unittest.TestCase):
     def test_default_seven_and_repeated_renewal(self):
         args = ('begin', 'review', '--base', self.base, '--spec', 'spec.md')
         self.env['VERDICT'] = 'subject.py:1 fix this\nREQUEST_CHANGES'
-        owner = "Иван (on-call), #14"
         for renewal in (1, 2):
+            # The second renewal is the user's own call and says so; the first may name anyone.
+            owner = "Иван (on-call), #14" if renewal == 1 else "owner: Иван (on-call), #14"
             for n in range(1, 8):
                 claim = self.gate(*args)
                 self.assertIn(f'attempt={n}/7', claim.stdout, claim.stderr)
