@@ -2,6 +2,13 @@
 
 All notable changes to this project are documented in this file.
 
+## [0.20.1](https://github.com/clicktronix/cc-codex-triage/compare/v0.20.0...v0.20.1) (2026-12-10)
+
+
+### Bug Fixes
+
+* **review:** bound renewals and surface Codex config load errors ([#30](https://github.com/clicktronix/cc-codex-triage/issues/30)) ([c22ed04](https://github.com/clicktronix/cc-codex-triage/commit/c22ed04d71e8a067af8b4469ded0981dce1d8848))
+
 ## [0.20.0](https://github.com/clicktronix/cc-codex-triage/compare/v0.19.0...v0.20.0) (2026-11-24)
 
 
