@@ -27,6 +27,14 @@ cat > "$T/bin/codex" <<'STUB'
 # FAKE_CODEX_NOUUID=1   exit 0 but emit no recognizable session UUID.
 # FAKE_CODEX_NOEOL=1    write the reply WITHOUT a trailing newline. The real CLI can
 #                       do this, so the producer must not join it to the separator.
+# `codex login status`: FAKE_CODEX_CONFIG_ERR=<detail> fails it the way an invalid config.toml does.
+# FAKE_CODEX_EXEC_CONFIG_ERR=<detail> supplies a diagnostic for failed `codex exec`; with
+# FAKE_CODEX_EXEC_CONFIG_HEADER=1 it is the two-line form: a header, then the detail; with
+# FAKE_CODEX_EXEC_CONFIG_PLAIN=1 it is "Error: <detail>".
+if [[ "${1:-}" == login ]]; then
+  if [[ -n "${FAKE_CODEX_CONFIG_ERR:-}" ]]; then echo "Error loading configuration: $FAKE_CODEX_CONFIG_ERR" >&2; exit 1; fi
+  echo "Logged in using ChatGPT"; exit 0
+fi
 out=""
 prev=""
 for a in "$@"; do
@@ -35,6 +43,12 @@ for a in "$@"; do
 done
 # record argv so tests can assert the driver forwarded flags to codex
 printf '%s\0' "$@" > "${FAKE_CODEX_ARGV:-/dev/null}"
+if [[ -n "${FAKE_CODEX_EXEC_CONFIG_ERR:-}" ]]; then
+  if [[ -n "${FAKE_CODEX_EXEC_CONFIG_PLAIN:-}" ]]; then echo "Error: $FAKE_CODEX_EXEC_CONFIG_ERR" >&2
+  elif [[ -n "${FAKE_CODEX_EXEC_CONFIG_HEADER:-}" ]]; then printf 'Error loading config.toml:\n%s\n' "$FAKE_CODEX_EXEC_CONFIG_ERR" >&2
+  else echo "Error loading configuration: $FAKE_CODEX_EXEC_CONFIG_ERR" >&2; fi
+  exit 1
+fi
 # FAKE_CODEX_ENVDUMP=<path>: record the environment codex was handed, so a test
 # can assert what the driver did NOT pass on to it.
 [[ -n "${FAKE_CODEX_ENVDUMP:-}" ]] && env > "$FAKE_CODEX_ENVDUMP"
@@ -365,6 +379,22 @@ FAKE_CODEX_EXIT=7 FAKE_CODEX_BIGERR=1 run a6
 [[ "$RC" -eq 3 ]] && ok "oversized-stderr failure -> exit 3" || bad "bigerr rc=$RC"
 SZ="$(wc -c < "$SD/a6.last-error.jsonl" 2>/dev/null | tr -d ' ')"
 [[ -n "$SZ" && "$SZ" -gt 0 && "$SZ" -le 65536 ]] && ok "diag capped ($SZ bytes <= 65536)" || bad "diag size: ${SZ:-missing}"
+
+echo "== a Codex configuration error is printed on a failed dispatch =="
+rm -rf "$SD"
+CFG_DETAIL="$REPO/.codex/config.toml:1:1: invalid transport"
+FAKE_CODEX_EXEC_CONFIG_ERR="$CFG_DETAIL" run cfg1
+[[ "$RC" -eq 3 && "$(cat "$T/err")" == *"Error loading configuration: $CFG_DETAIL"* ]] \
+  && ok "the failed dispatch prints Codex's config error with the file path" || bad "config error not printed (rc=$RC err=$(cat "$T/err"))"
+FAKE_CODEX_EXEC_CONFIG_HEADER=1 FAKE_CODEX_EXEC_CONFIG_ERR="$REPO/.codex/config.toml: expected a value" run cfg3
+[[ "$RC" -eq 3 && "$(cat "$T/err")" == *"Error loading config.toml:"*"$REPO/.codex/config.toml: expected a value"* ]] \
+  && ok "the two-line Codex error header and its location line are printed" || bad "two-line config error not printed (rc=$RC err=$(cat "$T/err"))"
+FAKE_CODEX_EXEC_CONFIG_PLAIN=1 FAKE_CODEX_EXEC_CONFIG_ERR="config defines permission profiles but no default_permissions" run cfg4
+[[ "$RC" -eq 3 && "$(cat "$T/err")" == *"Error: config defines permission profiles"* ]] \
+  && ok "a plain 'Error:' config message is printed" || bad "plain config error not printed (rc=$RC err=$(cat "$T/err"))"
+FAKE_CODEX_EXIT=1 FAKE_CODEX_CONFIG_ERR="$CFG_DETAIL" run cfg2
+[[ "$RC" -eq 3 && "$(cat "$T/err")" != *"Error loading configuration"* ]] \
+  && ok "an exec failure is not blamed on a config that only `login status` rejects" || bad "generic failure misattributed (rc=$RC)"
 
 echo "== success removes the previous last-error diag =="
 FAKE_CODEX_EXIT=7 run a7

@@ -26,6 +26,8 @@ readonly FOOTER="Required review accepts two verdicts: put what a lens would lab
 REQUEST_CHANGES names every blocking finding as path:line, the path from the repository root and in a code span when it has spaces; for something missing, cite the spec line that requires it.
 Leave the worktree as you found it: remove every file a command of yours creates.
 End your message with the verdict ALONE on its own final line — exactly APPROVE or REQUEST_CHANGES."
+# Renewals that accept any `--by`.
+readonly FREE_RENEWALS=1
 readonly INVALID_CLAIM_MSG="INVALID_CLAIM_STATE: inspect saved state; follow the Recovery section of references/required-review.md before resetting this thread"
 
 usage() {
@@ -154,10 +156,12 @@ write_state() { # status verdict eligible head tree round reason
     "$1" "$2" "$3" "$4" "$5" "$_base" "$_spec" "$_cap" "$_start" "$_claim" "$6" "$7" "$(timestamp)" \
     | atomic_write "$REVIEW_STATE"
 }
-write_loop_state() { # base spec cap start attempts — renewals recorded by `renew` are carried over
-  _renewals="$(field "$LOOP_STATE" renewals)"; _renewed_by="$(field "$LOOP_STATE" renewed_by)"
+write_loop_state() { # base spec cap start attempts
+  # Keep the stored renewal count as is, even when empty; a missing field means 0.
+  if grep -q '^renewals=' "$LOOP_STATE" 2>/dev/null; then _renewals="$(field "$LOOP_STATE" renewals)"; else _renewals=0; fi
+  _renewed_by="$(field "$LOOP_STATE" renewed_by)"
   printf 'version=1\nbase_sha=%s\nspec_path=%s\ncap=%s\nstart_round=%s\nattempts=%s\nrenewals=%s\nrenewed_by=%s\ntimestamp=%s\n' \
-    "$1" "$2" "$3" "$4" "$5" "${_renewals:-0}" "$_renewed_by" "$(timestamp)" | atomic_write "$LOOP_STATE"
+    "$1" "$2" "$3" "$4" "$5" "$_renewals" "$_renewed_by" "$(timestamp)" | atomic_write "$LOOP_STATE"
 }
 is_required() { [ -f "$LOOP_STATE" ] || [ -f "$CANDIDATE" ] || [ -f "$REVIEW_STATE" ] || [ -f "$PREPARED" ]; }
 # A claim is prepared in its journal first, so an interrupted begin can be repeated: loop, candidate
@@ -715,9 +719,14 @@ $FOOTER"
     [ -f "$LOOP_STATE" ] || die 10 "INVALID_CLAIM_STATE: no review loop to renew"
     R_BASE="$(field "$LOOP_STATE" base_sha)"; R_SPEC="$(field "$LOOP_STATE" spec_path)"
     R_CAP="$(field "$LOOP_STATE" cap)"; R_COUNT="$(field "$LOOP_STATE" renewals)"
-    valid_decimal "${R_COUNT:-0}" 4 || R_COUNT=0
-    R_COUNT=$(( ${R_COUNT:-0} + 1 ))
+    grep -q '^renewals=' "$LOOP_STATE" || R_COUNT=0
+    valid_decimal "$R_COUNT" 7 || die 10 "$INVALID_CLAIM_MSG"
+    R_COUNT=$((R_COUNT + 1))
+    valid_decimal "$R_COUNT" 7 || die 10 "RENEW_REFUSED: renewal limit reached"
     case "$R_CAP" in [1-7]) ;; *) die 10 "INVALID_CLAIM_STATE: the review loop has no valid cap" ;; esac
+    case "$R_BY" in owner|"owner:"*) ;; *)
+      [ "$R_COUNT" -le "$FREE_RENEWALS" ] || die 10 "RENEW_REFUSED: renewal $R_COUNT needs the owner; pass --by owner or --by 'owner: <authorization>' ($(round_now) rounds used so far)" ;;
+    esac
     R_ROUNDS="${R_ROUNDS:-$R_CAP}"
     [ "$R_ROUNDS" -le "$R_CAP" ] || die 1 "--rounds must be 1 up to the pinned cap ($R_CAP)"
     { printf 'version=1\nbase_sha=%s\nspec_path=%s\ncap=%s\nstart_round=%s\nattempts=%s\nrenewals=%s\nrenewed_by=%s\ntimestamp=%s\n' \
@@ -725,7 +734,7 @@ $FOOTER"
       | atomic_write "$LOOP_STATE" || exit 1
     rm -f "$CANDIDATE" "$APPROVED" "$STATE_DIR/$THREAD.dispatch-receipt" || die 7 "cannot clear the finished claim"
     write_state RENEWED NONE false "$(head_sha 2>/dev/null || true)" "$(tree_sha 2>/dev/null || true)" "$(round_now)" "budget_renewed_by_$R_COUNT" >/dev/null 2>&1 || true
-    echo "RENEWED $THREAD: renewal $R_COUNT, $R_ROUNDS round(s) authorized by $R_BY, attempts $((R_CAP - R_ROUNDS + 1))..$R_CAP of the pinned cap; base and spec unchanged"
+    echo "RENEWED $THREAD: renewal $R_COUNT, $R_ROUNDS round(s) authorized by $R_BY, attempts $((R_CAP - R_ROUNDS + 1))..$R_CAP of the pinned cap, $(round_now) round(s) used so far; base and spec unchanged"
     ;;
 
   reset)

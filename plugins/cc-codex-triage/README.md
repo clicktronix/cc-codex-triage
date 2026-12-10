@@ -89,7 +89,9 @@ them is a breaking change.
   HEAD/tree.
 - `renew <thread> --by <who> [--rounds N]`: after `CAP_REACHED`, starts a new set of rounds on
   the same thread; `<who>` names the person who authorized it. `N` (1 up to the pinned cap) is
-  the number of rounds authorized; without it the set is the whole cap.
+  the number of rounds authorized; without it the set is the whole cap. The first renewal of a
+  thread accepts any `<who>`; later ones answer `RENEW_REFUSED` (exit 10) unless `<who>` is
+  `owner` or starts with `owner:`.
 - `mode <thread>`: prints `required` or `advisory`; reads only.
 
 | Exit | Meaning |
@@ -159,7 +161,7 @@ controls follow [Claude Code skill frontmatter](https://code.claude.com/docs/en/
 
 ## Prerequisites
 
-- `codex` CLI on `PATH`. `/status` shows its version.
+- `codex` CLI on `PATH`. `/status` shows its version and any configuration error; a failed dispatch prints that error too.
 - `~/.codex/config.toml` configured for an authorized model.
 - Python 3.8+ (typed JSON events, process-group supervision); a missing interpreter exits 2 before dispatch.
 - `setsid` or the Python fallback handles long-dispatch handoff.

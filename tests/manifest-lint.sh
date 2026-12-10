@@ -261,7 +261,7 @@ PY
 
 echo "== required runtime helpers =="
 for helper in scripts/review-state.sh scripts/codex-thread.sh scripts/dir-lock.sh scripts/round-counter.sh \
-              scripts/state-dir.sh scripts/status.sh scripts/thread-name.sh scripts/verdict.sh; do
+              scripts/state-dir.sh scripts/status.sh scripts/codex-config.sh scripts/thread-name.sh scripts/verdict.sh; do
   path="$ROOT/plugins/cc-codex-triage/$helper"
   if [[ -f "$path" && -x "$path" ]] \
       && git -C "$ROOT" ls-files --error-unmatch -- "plugins/cc-codex-triage/$helper" >/dev/null 2>&1; then

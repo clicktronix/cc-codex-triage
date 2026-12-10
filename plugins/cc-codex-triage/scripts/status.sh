@@ -36,6 +36,13 @@ else
   echo "  codex CLI   : NOT FOUND on PATH"
 fi
 
+if CONFIG_ERR="$(bash "$SELF_DIR/codex-config.sh")"; then
+  echo "  codex config: ERROR"
+  echo "      $CONFIG_ERR"
+  CONFIG_FILE="$(printf '%s\n' "${CONFIG_ERR#*: }" | sed -n 's/^\(\/[^:]*\):[0-9][0-9]*:[0-9][0-9]*:.*$/\1/p')"
+  [ -z "$CONFIG_FILE" ] || echo "      file: $CONFIG_FILE"
+fi
+
 echo
 echo "Threads:"
 rows="$(bash "$SELF_DIR/thread-index.sh" --tsv)" || exit $?
@@ -66,6 +73,12 @@ for STATE_FILE in "$STATE_DIR"/*.review-state; do
     CAP_REACHED) echo "      round limit reached; see \"At the cap\" in references/required-review.md" ;;
     PENDING) echo "      one required-review round is claimed" ;;
   esac
+  # The cap resets on every renewal, so only the total shows how long the review has run.
+  if [ -f "$STATE_DIR/$NAME.review-loop" ]; then
+    printf '      attempts=%s/%s renewals=%s rounds=%s\n' \
+      "$(field_value "$STATE_DIR/$NAME.review-loop" attempts)" "$(field_value "$STATE_DIR/$NAME.review-loop" cap)" \
+      "$(field_value "$STATE_DIR/$NAME.review-loop" renewals)" "$(bash "$SELF_DIR/round-counter.sh" "$STATE_DIR/$NAME.rounds")"
+  fi
 done
 [ "$ANY" = 1 ] || echo "  (none)"
 
