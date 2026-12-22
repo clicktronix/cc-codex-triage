@@ -19,7 +19,7 @@ Send intent, scope and test evidence per the skill's Prompt boundary.
   `${CLAUDE_PLUGIN_ROOT}/skills/codex-triage/references/review-lenses.md` on the
   initial round.
 - Parse `--once`, `--oneshot` and `--background` as defined in the shared skill.
-  Set `ONESHOT=1` for an ephemeral call and leave it empty otherwise. Forward explicit model and effort.
+  Set `ONESHOT=1` for an ephemeral call and `BACKGROUND=1` for a background one; leave each empty otherwise. Forward explicit model and effort.
 - `--cap N` sets the round limit, 7 by default. Required review pins its first cap (1–7):
   omit `--cap` on resume. An advisory review stores no count: count this invocation's rounds.
   After a lost context recount them in the thread log (`/status` prints the state directory):
@@ -39,7 +39,7 @@ Send intent, scope and test evidence per the skill's Prompt boundary.
 
    ```bash
    [[ -n "$ONESHOT" ]] || "${CLAUDE_PLUGIN_ROOT}/scripts/review-state.sh" advisory-check "$THREAD" || exit $?
-   "${CLAUDE_PLUGIN_ROOT}/scripts/dispatch.sh" "$THREAD" ${ONESHOT:+--oneshot} \
+   "${CLAUDE_PLUGIN_ROOT}/scripts/dispatch.sh" "$THREAD" ${ONESHOT:+--oneshot} ${BACKGROUND:+--background} \
      ${MODEL:+--model "$MODEL"} ${EFFORT:+--effort "$EFFORT"} <<< "$PROMPT"
    ```
 

@@ -377,6 +377,97 @@ BOUT="$("$STATE" begin integ --base "$BASE0" --spec docs/spec.md --cap 2 --integ
   || bad "no-approval integration rc=$BRC out=$BOUT"
 git reset -q --hard "$APPROVED_HEAD"
 
+echo "== an integration round covers resolved conflicts and nothing beside them =="
+retire_others none
+git checkout -q -b conflict-target "$APPROVED_HEAD"
+printf 'target side\n' > app.txt; printf 'clean side\n' > side.txt; git add app.txt side.txt; git commit -qm "target conflicts"
+git checkout -q -B conflict-cand "$APPROVED_HEAD"
+printf 'our side\n' > app.txt; git commit -qam "candidate side"
+begin conflict-integ 1
+append_reply conflict-integ APPROVE
+"$STATE" record conflict-integ "$CLAIM" >/dev/null 2>&1
+CB="$(field "$SD/conflict-integ.candidate" base_sha)"
+git merge -q conflict-target >/dev/null 2>&1; printf 'both sides\n' > app.txt; printf 'slipped in\n' > extra.txt
+git add app.txt extra.txt; git commit -qm "merge with an extra edit"
+BOUT="$("$STATE" begin conflict-integ --base "$CB" --spec docs/spec.md --cap 1 --integration 2>&1)"; BRC=$?
+[[ "$BRC" -eq 10 && "$BOUT" == *INTEGRATION_REFUSED* && "$BOUT" == *extra.txt* ]] \
+  && ok "an edit outside the conflicted files is refused by name" || bad "extra edit rc=$BRC out=$BOUT"
+git rm -q --cached extra.txt; rm -f extra.txt; git commit -q --amend --no-edit
+BOUT="$("$STATE" begin conflict-integ --base "$CB" --spec docs/spec.md --cap 1 --integration 2>&1)"; BRC=$?
+CLAIM="$(sed -n 's/.* claim=\([0-9a-f]*\) .*/\1/p' <<<"$BOUT")"
+[[ "$BRC" -eq 0 && "$BOUT" == *"attempt=1/1 integration_of="* ]] \
+  && ok "a merge whose only own content is its conflict resolution keeps the attempt count" || bad "conflict integration rc=$BRC out=$BOUT"
+HOUT="$("$STATE" header conflict-integ)"
+[[ "$HOUT" == *INTEGRATION_ROUND* && "$HOUT" == *remerge-diff* ]] \
+  && ok "its header points the reviewer at the resolution" || bad "integration header: $HOUT"
+append_reply conflict-integ APPROVE
+"$STATE" record conflict-integ "$CLAIM" >/dev/null 2>&1; "$STATE" check conflict-integ >/dev/null 2>&1 \
+  && ok "and the round approves the merged candidate" || bad "conflict integration approval missing"
+"$STATE" reset conflict-integ >/dev/null 2>&1
+
+echo "== one closing round past the cap covers the last fixes =="
+git checkout -q -B closing-cand "$APPROVED_HEAD"
+closing() { # -> BOUT BRC CLAIM
+  BOUT="$("$STATE" begin close --base "$CLB" --spec docs/spec.md --closing 2>&1)"; BRC=$?
+  CLAIM="$(sed -n 's/.* claim=\([0-9a-f]*\) .*/\1/p' <<<"$BOUT")"
+}
+begin close 1
+CLB="$(field "$SD/close.candidate" base_sha)"
+closing
+[[ "$BRC" -ne 0 ]] && ok "a closing round is not a way around a pending claim" || bad "closing while pending: $BOUT"
+CLAIM="$(field "$SD/close.candidate" claim_token)"
+append_reply close REQUEST_CHANGES
+"$STATE" record close "$CLAIM" >/dev/null 2>&1
+REVIEWED="$(git rev-parse HEAD)"
+closing
+[[ "$BRC" -eq 10 && "$BOUT" == *CLOSING_REFUSED* ]] && ok "a closing round needs a fix to look at" || bad "closing on the same head rc=$BRC $BOUT"
+printf 'fixed\n' > app.txt; git commit -qam "fix the finding"
+BOUT="$("$STATE" begin close --base "$CLB" --spec docs/spec.md 2>&1)"; BRC=$?
+[[ "$BRC" -eq 10 && "$BOUT" == *CAP_REACHED* && "$BOUT" == *--closing* ]] && ok "the refusal at the cap names the closing round" || bad "cap refusal: $BOUT"
+closing
+[[ "$BRC" -eq 0 && "$BOUT" == *"attempt=1/1 closing_of=$REVIEWED"* ]] && ok "the closing round claims without a renewal" || bad "closing rc=$BRC $BOUT"
+HOUT="$("$STATE" header close)"
+[[ "$HOUT" == *"CLOSING_ROUND"* && "$HOUT" == *"$REVIEWED..$(git rev-parse HEAD)"* ]] && ok "its header limits the round to the last fixes" || bad "closing header: $HOUT"
+"$STATE" abort close timeout "$CLAIM" >/dev/null 2>&1
+closing
+[[ "$BRC" -eq 0 ]] && ok "a technical failure does not use it up" || bad "closing after abort rc=$BRC $BOUT"
+append_reply close APPROVE
+"$STATE" record close "$CLAIM" >/dev/null 2>&1; "$STATE" check close >/dev/null 2>&1 \
+  && ok "its approval covers the candidate" || bad "closing approval missing"
+printf 'again\n' > app.txt; git commit -qam "another edit"
+closing
+[[ "$BRC" -eq 10 && "$BOUT" == *CLOSING_REFUSED* ]] && ok "a set of rounds has one closing round" || bad "second closing rc=$BRC $BOUT"
+"$STATE" renew close --by owner >/dev/null 2>&1
+BOUT="$("$STATE" begin close --base "$CLB" --spec docs/spec.md 2>&1)"; CLAIM="$(sed -n 's/.* claim=\([0-9a-f]*\) .*/\1/p' <<<"$BOUT")"
+append_reply close APPROVE; "$STATE" record close "$CLAIM" >/dev/null 2>&1
+printf 'note\n' > app.txt; git commit -qam "fix an optional note"
+closing
+[[ "$BRC" -eq 0 ]] && ok "a renewed set has its own, also after an approval the next commit outdated" || bad "closing after approval at the cap rc=$BRC $BOUT"
+FAKE_REVIEW_BODY="no location here" append_reply close REQUEST_CHANGES
+"$STATE" record close "$CLAIM" >/dev/null 2>&1
+[[ "$(field "$SD/close.review-state" status)" == CAP_REACHED ]] && ok "a blocking closing round ends the set" || bad "blocking closing: $(field "$SD/close.review-state" status)"
+"$STATE" reset close >/dev/null 2>&1
+
+git reset -q --hard "$APPROVED_HEAD"
+begin early 2
+append_reply early APPROVE; "$STATE" record early "$CLAIM" >/dev/null 2>&1
+CLB="$(field "$SD/early.candidate" base_sha)"
+printf 'later\n' > app.txt; git commit -qam "an edit with rounds left"
+BOUT="$("$STATE" begin early --base "$CLB" --spec docs/spec.md --closing 2>&1)"; BRC=$?
+[[ "$BRC" -eq 10 && "$BOUT" == *"rounds are left"* ]] && ok "with rounds left there is no uncounted round" || bad "closing with rounds left rc=$BRC $BOUT"
+"$STATE" reset early >/dev/null 2>&1
+
+echo "== a second blocking round asks what the findings share =="
+begin nudge 3
+append_reply nudge REQUEST_CHANGES; NOUT="$("$STATE" record nudge "$CLAIM" 2>&1)"
+[[ "$NOUT" != *mechanism* ]] && ok "one blocking round is ordinary" || bad "early nudge: $NOUT"
+BOUT="$("$STATE" begin nudge --base "$(field "$SD/nudge.review-loop" base_sha)" --spec docs/spec.md 2>&1)"; CLAIM="$(sed -n 's/.* claim=\([0-9a-f]*\) .*/\1/p' <<<"$BOUT")"
+append_reply nudge REQUEST_CHANGES; NOUT="$("$STATE" record nudge "$CLAIM" 2>&1)"; NRC=$?
+[[ "$NRC" -eq 10 && "$NOUT" == *"2 rounds in this set"* && "$NOUT" == *mechanism* ]] && ok "from the second one, record says to look for the shared mechanism" || bad "nudge rc=$NRC $NOUT"
+"$STATE" reset nudge >/dev/null 2>&1
+git checkout -q main
+git reset -q --hard "$APPROVED_HEAD"
+
 echo "== an authorized budget renews the same thread =="
 begin renew-route 1
 append_reply renew-route REQUEST_CHANGES
@@ -966,16 +1057,6 @@ BOUT="$("$STATE" begin integ-check --base "$BASE0" --spec docs/spec.md --integra
 [[ "$BRC" -eq 10 && "$BOUT" == *INTEGRATION_REFUSED* && "$BOUT" == *"normal round"* && "$(field "$SD/integ-check.review-state" status)" == APPROVED ]] \
   && ok "a merge commit that carries an extra edit is not an integration round" \
   || bad "merge plus an edit rc=$BRC out=$BOUT"
-git reset -q --hard "$IC_HEAD"
-git checkout -q -b conflict-target "$BASE0"
-printf 'their candidate\n' > app.txt; git add app.txt; git commit -qm "target adds the same file"
-git checkout -q main
-git merge -q --no-ff conflict-target >/dev/null 2>&1
-printf 'resolved by hand\n' > app.txt; git add app.txt; git commit -qm "merge the target, conflict resolved"
-BOUT="$("$STATE" begin integ-check --base "$BASE0" --spec docs/spec.md --integration 2>&1)"; BRC=$?
-[[ "$BRC" -eq 10 && "$BOUT" == *INTEGRATION_REFUSED* ]] \
-  && ok "a merge with a hand-resolved conflict is not an integration round" \
-  || bad "resolved conflict rc=$BRC out=$BOUT"
 begin integ-check 2
 [[ "$BRC" -eq 0 && "$BOUT" == *"attempt=2/2"* ]] \
   && ok "that merge is reviewed as a normal round" || bad "normal round on the merge rc=$BRC out=$BOUT"

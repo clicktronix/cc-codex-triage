@@ -647,6 +647,14 @@ OUT="$(cd "$REPO" && bash "$DISPATCH" --topic "a label" d-flagfirst <<< "hi" 2>"
 [[ -s "$SD/d-flagfirst.id" ]] && ok "and the thread it watched is the one that ran" || bad "watched the wrong thread: $(ls "$SD" 2>/dev/null | tr '\n' ' ')"
 
 rm -rf "$SD"
+SLOWISH="$T/slowish"; mkdir -p "$SLOWISH"
+printf '#!/usr/bin/env bash\nsleep 4\nexec "%s" "$@"\n' "$(command -v codex)" > "$SLOWISH/codex"; chmod +x "$SLOWISH/codex"
+OUT="$(cd "$REPO" && PATH="$SLOWISH:$PATH" CC_DISPATCH_WAIT=1 bash "$DISPATCH" d-bg --background <<< "hi" 2>"$T/derr")"; rc=$?
+[[ "$rc" -eq 0 && "$OUT" == "FAKE_REPLY" ]] && ok "--background waits past the foreground window and returns the reply" || bad "background rc=$rc out='$OUT' $(tail -2 "$T/derr")"
+echo "== diagnostics cut inside a character still print =="
+CUT="$(printf 'token=abcdefghijklmnop \342\206\222 end' | tail -c 5 | LC_ALL=en_US.UTF-8 bash "$(dirname "$DRIVER")/redact.sh" 2>&1)"; rc=$?
+[[ "$rc" -eq 0 && "$CUT" == *end ]] && ok "redact.sh survives a tail that starts inside a character" || bad "redact rc=$rc out='$CUT'"
+rm -rf "$SD"
 SLOWBIN2="$T/slowbin2"; mkdir -p "$SLOWBIN2"
 printf '#!/usr/bin/env bash\ntrap "kill %%1 2>/dev/null; exit 143" TERM\nsleep 60 &\nwait %%1\n' > "$SLOWBIN2/codex"
 chmod +x "$SLOWBIN2/codex"
@@ -663,6 +671,7 @@ grep -qF "\"$(dirname "$DISPATCH")/dispatch.sh\" --watch" "$T/derr" \
   && ! grep -q 'CLAUDE_PLUGIN_ROOT' "$T/derr" \
   && ok "and prints a resolved path, not an unexpanded variable" \
   || bad "handoff command is not runnable as printed: $(cat "$T/derr")"
+grep -q -- '--background' "$T/derr" && ok "and names the flag that waits as a background task" || bad "handoff does not name --background: $(cat "$T/derr")"
 W="$(pgrep -f "$SLOWBIN2/codex" | head -1)"
 [[ -n "$W" ]] && kill -0 "$W" 2>/dev/null && ok "the worker is UNAFFECTED by the handoff" || bad "worker died with the wait window"
 pkill -f "$SLOWBIN2/codex" 2>/dev/null

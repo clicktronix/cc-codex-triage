@@ -28,8 +28,8 @@ and only `/thread-new` starts a new contract.
 
    After integrating the target into an approved candidate (a merge whose first parent is that
    candidate, nothing else), add `--integration`: the round reviews the integration and does not
-   count as an attempt. The exemption holds for a merge Git reproduces from its two parents; a
-   resolved conflict or an edit added to the merge commit is reviewed as a normal round. A
+   count as an attempt. Conflict resolutions belong to the merge and are reviewed with it. An edit
+   to a file Git merged without a conflict goes into its own commit and a normal round. A
    technical failure can retry the same merge. After blocking findings, use a normal round,
    including after a renewal.
 
@@ -41,7 +41,8 @@ and only `/thread-new` starts a new contract.
    ```
 
    The header is `REQUIRED_REVIEW`, `BASE_SHA:`, `CANDIDATE_SHA:` and `SPEC_PATH:` with the full
-   values of the claimed candidate, once each. The footer is the verdict rule: the two verdicts
+   values of the claimed candidate, once each; an integration or closing round adds one line that
+   says what it covers. The footer is the verdict rule: the two verdicts
    `APPROVE` and `REQUEST_CHANGES`, findings located as `path:line` from the repository root
    (in a code span when the path has spaces), a worktree left as found,
    and the bare final line. `dispatch.sh` checks both before calling Codex and exits 14 without
@@ -111,9 +112,15 @@ and only `/thread-new` starts a new contract.
 
 ## At the cap
 
-`CAP_REACHED` stops further rounds and delivery. Return the terminal review state to the
-owner, report the missing approval once, and continue safe repairs. Another set of rounds
-needs user authorization; once given, renew on the same thread. That keeps base, spec and
+Fixes made after the last round of a set get one closing round, with no authorization: commit
+them and claim with `begin … --closing`. It reviews the changes since the last reviewed
+candidate, does not count as an attempt, and its `APPROVE` covers the candidate. An approval
+that a later commit outdated at the cap is re-earned the same way.
+
+Past that, `CAP_REACHED` stops rounds and delivery. Return the terminal review state to the
+owner, report the missing approval once, and continue safe repairs. When the last rounds kept
+finding defects in one mechanism, offer to simplify it or cut it from the change before offering
+more rounds. Another set of rounds needs user authorization; once given, renew on the same thread. That keeps base, spec and
 the Codex conversation and records who authorized it:
 
 ```bash

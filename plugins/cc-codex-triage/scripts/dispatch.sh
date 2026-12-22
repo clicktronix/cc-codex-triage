@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # cc-codex-triage — dispatch that survives the caller's timeout.
 #
-# usage: dispatch.sh <thread> [driver flags...]   (prompt on stdin)
+# usage: dispatch.sh <thread> [--background] [driver flags...]   (prompt on stdin)
 #        dispatch.sh --watch <thread> <pid> <log-offset>
 #
 # Same contract as codex-thread.sh: prompt in, reply on stdout and nothing else,
@@ -20,6 +20,9 @@
 # So a short dispatch answers in-turn exactly as a direct call did; only one
 # that would have been KILLED behaves differently, handing off instead. Re-run
 # the watcher named in the message to collect it; the thread is untouched.
+#
+# --background says the caller itself runs as a background task, with no ceiling to stay under: it
+# waits for the reply, so the task ends when there is one instead of failing with a handoff.
 #
 # --oneshot has no thread state to hand off, so it falls through to a direct
 # call and keeps the old ceiling — a throwaway is cheap to repeat.
@@ -45,17 +48,20 @@ case "$WAIT" in ''|*[!0-9]*) WAIT=540 ;; esac
 # review-branch` made this watch a thread called "gpt-5-codex" while the driver
 # correctly dispatched to review-branch — the handshake succeeded and the
 # watcher then polled a thread that does not exist.
-THREAD=""; ONESHOT=false; skip_next=false
+THREAD=""; ONESHOT=false; skip_next=false; ARGS=()
 for a in "$@"; do
-  if $skip_next; then skip_next=false; continue; fi
+  if $skip_next; then skip_next=false; ARGS+=("$a"); continue; fi
   case "$a" in
+    --background) WAIT="${CC_DETACH_WATCH_TIMEOUT:-2700}"; continue ;;   # ours: the driver never sees it
     --oneshot) ONESHOT=true ;;
     --detach)  ;;                                  # we add it ourselves
     --model|--effort|--schema|--topic) skip_next=true ;;
     -*)        ;;
     *)         [ -n "$THREAD" ] || THREAD="$a" ;;
   esac
+  ARGS+=("$a")
 done
+set -- ${ARGS[@]+"${ARGS[@]}"}
 [ -n "$THREAD" ] || { echo "usage: dispatch.sh <thread> [driver flags...]" >&2; exit 1; }
 
 PROMPT="$(cat)"
@@ -95,5 +101,6 @@ if [ "$wrc" -eq 20 ]; then
   echo "dispatch.sh: still running after ${WAIT}s — the worker is UNAFFECTED. Deliver it with:" >&2
   printf '  "%s/dispatch.sh" --watch %s %s %s     (as a background task)\n' \
     "$SELF_DIR" "$THREAD" "$PID" "$OFF" >&2
+  echo "A dispatch that is itself a background task waits for its reply with --background." >&2
 fi
 exit "$wrc"

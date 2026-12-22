@@ -83,6 +83,9 @@ them is a breaking change.
 - `begin`, `header`, `footer`, `record`, `abort`: one required round, as
   [required-review.md](skills/codex-triage/references/required-review.md) runs it. The prompt
   of a round begins with the lines `header` prints and ends with the lines `footer` prints.
+  `begin … --integration` (the target merged into an approved candidate, conflict resolutions
+  included) and `begin … --closing` (one per set, over the fixes made after its last round) claim
+  a round the cap does not count.
   One contract of base and spec exists per worktree: `begin` on a second thread answers
   `CONTRACT_EXISTS`.
 - `check <thread>`: prints the approval marker when an approval covers the current clean

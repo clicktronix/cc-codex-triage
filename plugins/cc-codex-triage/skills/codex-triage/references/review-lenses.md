@@ -36,6 +36,13 @@ file:line.
 On follow-up rounds, first re-check the earlier findings, then review the change
 since the previous candidate. A new blocking finding outside that change needs a
 concrete failure scenario; otherwise it is a COMMENT. Do not repeat resolved prose.
+Say of each blocking finding whether the change had it from the start or a fix brought it, and
+which mechanism it sits in. When a mechanism yields blocking findings for the second round in a
+row, name the simpler design that removes the whole class instead of one more patch.
+On the first round, for every helper, protocol, key or token, retry, cache, parser or data access
+the change adds, look for how this repository or a dependency it already has does the same job,
+neighbouring modules included. Cite the existing one by file:line. A home-made duplicate is
+blocking when the existing one covers the need: later rounds would polish code that should go.
 Honour applicable AGENTS.md/CLAUDE.md, their imports and scoped rules. Check the
 spec and affected consumers across file/repository boundaries. Reuse the supplied test evidence. You may run one targeted test when
 a claim depends on it; never run the full suite, e2e, builds or containers — name
@@ -65,7 +72,8 @@ End with exactly one bare final verdict line: APPROVE, REQUEST_CHANGES, or COMME
 For every plan lens, add:
 
 ```text
-Enumerate all instances of a discovered gap class in this round. A gap is blocking
+Name each new mechanism the plan builds that the repository or a dependency it already has
+provides, by file:line. Enumerate all instances of a discovered gap class in this round. A gap is blocking
 only when the plan cannot be executed as written or would break the agreed outcome;
 safeguards beyond the spec's scope (extra hardening, production-scale concerns the
 spec does not claim) are COMMENT with their cost stated, not REQUEST_CHANGES.
