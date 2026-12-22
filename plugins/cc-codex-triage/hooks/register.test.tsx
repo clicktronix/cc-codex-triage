@@ -245,13 +245,21 @@ describe('parse', () => {
   })
 
   test('unclosed marks cost linear time', async () => {
-    const started = Date.now()
-    for (const mark of ['[', '**', '`', '[x]('])
-      plainLine(mark.repeat(Math.floor(400_000 / mark.length)))
-    plainLine(`${'['.repeat(400_000)}x](${'a'.repeat(2048)}`)
-    plainLine(Array.from({ length: 1000 }, (_, i) => '`'.repeat(1000 - i)).join(' '))
-    plainReply(['~~~', `${'~'.repeat(400_000)}x`, '~~~'])
-    expect(Date.now() - started).toBeLessThan(1000)
+    // Growth, not seconds: a loaded machine slows both sizes alike. Four times the input costs about four
+    // times as much when linear and sixteen when quadratic; the best of three drops a pause.
+    const cost = (n: number) => Math.min(...[1, 2, 3].map(() => {
+      const started = performance.now()
+      for (const mark of ['[', '**', '`', '[x]('])
+        plainLine(mark.repeat(Math.floor(n / mark.length)))
+      plainLine(`${'['.repeat(n)}x](${'a'.repeat(2048)}`)
+      const runs = Math.floor(Math.sqrt(2 * n))
+      plainLine(Array.from({ length: runs }, (_, i) => '`'.repeat(runs - i)).join(' '))
+      plainReply(['~~~', `${'~'.repeat(n)}x`, '~~~'])
+      return performance.now() - started
+    }))
+    cost(2_500)
+    const small = cost(2_500)
+    expect(cost(10_000) / small).toBeLessThan(10)
   })
 
   test('width is counted in terminal cells per glyph', async () => {
