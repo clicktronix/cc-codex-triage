@@ -2,7 +2,7 @@
 # cc-codex-triage — dispatch that survives the caller's timeout.
 #
 # usage: dispatch.sh <thread> [--background] [driver flags...]   (prompt on stdin)
-#        dispatch.sh --watch <thread> <pid> <log-offset>
+#        dispatch.sh --watch <thread> <pid> <log-offset> [<context-directory>]
 #
 # Same contract as codex-thread.sh: prompt in, reply on stdout and nothing else,
 # status on stderr, driver exit codes.
@@ -32,7 +32,10 @@ DRIVER="$SELF_DIR/codex-thread.sh"
 WATCHER="$SELF_DIR/detach-watch.sh"
 
 if [ "${1:-}" = --watch ]; then
-  [ "$#" -eq 4 ] || { echo "usage: dispatch.sh --watch <thread> <pid> <log-offset>" >&2; exit 1; }
+  [ "$#" -eq 4 ] || [ "$#" -eq 5 ] \
+    || { echo "usage: dispatch.sh --watch <thread> <pid> <log-offset> [<context-directory>]" >&2; exit 1; }
+  # The caller may have moved to another worktree since; the watch belongs to the one it was printed for.
+  [ "$#" -eq 4 ] || export CLAUDE_PROJECT_DIR="$5"
   export CC_WATCH_PORCELAIN=1
   exec bash "$WATCHER" "$2" "$3" "$4"
 fi
@@ -98,9 +101,9 @@ OFF="$(printf '%s' "$LAUNCH" | sed -n 's/.*log-offset=\([0-9][0-9]*\).*/\1/p' | 
 
 CC_WATCH_PORCELAIN=1 CC_DETACH_WATCH_TIMEOUT="$WAIT" bash "$WATCHER" "$THREAD" "$PID" "$OFF"; wrc=$?
 if [ "$wrc" -eq 20 ]; then
-  echo "dispatch.sh: still running after ${WAIT}s — the worker is UNAFFECTED. Deliver it with:" >&2
-  printf '  "%s/dispatch.sh" --watch %s %s %s     (as a background task)\n' \
-    "$SELF_DIR" "$THREAD" "$PID" "$OFF" >&2
+  echo "dispatch.sh: still running after ${WAIT}s — the worker is UNAFFECTED. Deliver it with this background task:" >&2
+  printf '  "%s/dispatch.sh" --watch %s %s %s "%s"\n' \
+    "$SELF_DIR" "$THREAD" "$PID" "$OFF" "$(bash "$SELF_DIR/state-dir.sh" --root)" >&2
   $BACKGROUND || echo "A dispatch that is itself a background task waits for its reply with --background." >&2
 fi
 exit "$wrc"

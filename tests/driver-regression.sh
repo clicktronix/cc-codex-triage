@@ -642,6 +642,12 @@ SLOWISH="$T/slowish"; mkdir -p "$SLOWISH"
 printf '#!/usr/bin/env bash\nsleep 4\nexec "%s" "$@"\n' "$(command -v codex)" > "$SLOWISH/codex"; chmod +x "$SLOWISH/codex"
 OUT="$(cd "$REPO" && PATH="$SLOWISH:$PATH" CC_DISPATCH_WAIT=1 bash "$DISPATCH" d-bg --background <<< "hi" 2>"$T/derr")"; rc=$?
 [[ "$rc" -eq 0 && "$OUT" == "FAKE_REPLY" ]] && ok "--background waits past the foreground window and returns the reply" || bad "background rc=$rc out='$OUT' $(tail -2 "$T/derr")"
+echo "== the printed watch command works from another directory =="
+rm -rf "$SD"; git init -q "$T/else where"
+OUT="$(cd "$REPO" && PATH="$SLOWISH:$PATH" CC_DISPATCH_WAIT=1 bash "$DISPATCH" d-else <<< "hi" 2>"$T/derr")"; rc=$?
+WATCH_CMD="$(sed -n 's/^  \(".*--watch .*\)$/\1/p' "$T/derr")"
+OUT="$(cd "$T/else where" && bash -c "$WATCH_CMD" 2>"$T/derr2")"; wrc=$?
+[[ "$rc" -eq 20 && "$wrc" -eq 0 && "$OUT" == "FAKE_REPLY" ]] && ok "as printed, it finds the dispatch it was printed for" || bad "watch elsewhere rc=$rc/$wrc out='$OUT' cmd=$WATCH_CMD $(tail -3 "$T/derr2")"
 echo "== a failure before Codex starts does not print an earlier diagnostic =="
 rm -rf "$SD"; mkdir -p "$SD"
 echo 'error of an earlier dispatch' > "$SD/d-old.last-error.jsonl"
