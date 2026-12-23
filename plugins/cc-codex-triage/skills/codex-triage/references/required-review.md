@@ -117,7 +117,8 @@ and only `/thread-new` starts a new contract.
 Fixes made after the last round of a set get one closing round, with no authorization: commit
 them and claim with `begin … --closing`. It reviews the changes since the last reviewed
 candidate, the last one a round returned a verdict on, does not count as an attempt, and its
-`APPROVE` covers the candidate. A round that failed or went stale does not spend it. An approval
+`APPROVE` covers the candidate. A call that failed does not spend it; a verdict does, also one that
+`record` calls stale, so keep the candidate as it is until `record`. An approval
 that a later commit outdated at the cap is re-earned the same way, once: record its optional notes
 as follow-up work instead of fixing them.
 

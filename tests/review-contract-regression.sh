@@ -436,10 +436,6 @@ closing
 printf 'one more fix\n' > app.txt; git commit -qam "a fix after the failed call"
 closing
 [[ "$BRC" -eq 0 && "$BOUT" == *"closing_of=$REVIEWED"* ]] && ok "nor does a refused begin or a new commit after it, and it still starts at the reviewed candidate" || bad "closing after abort, begin and commit rc=$BRC $BOUT"
-append_reply close APPROVE; printf 'x\n' > leftover.txt
-"$STATE" record close "$CLAIM" >/dev/null 2>&1; RRC=$?; rm -f leftover.txt
-closing
-[[ "$RRC" -eq 11 && "$BRC" -eq 0 && "$BOUT" == *"closing_of=$REVIEWED"* ]] && ok "nor does a reply that covers no clean candidate" || bad "closing after stale rc=$RRC/$BRC $BOUT"
 append_reply close APPROVE
 "$STATE" record close "$CLAIM" >/dev/null 2>&1; "$STATE" check close >/dev/null 2>&1 \
   && ok "its approval covers the candidate" || bad "closing approval missing"
@@ -465,6 +461,13 @@ begin unread 1; CLB="$(field "$SD/unread.candidate" base_sha)"
 append_reply unread APPROVE; printf 'x\n' > leftover.txt
 "$STATE" record unread "$CLAIM" >/dev/null 2>&1; rm -f leftover.txt
 printf 'unread\n' > app.txt; git commit -qam "a commit nobody read"
+BOUT="$("$STATE" begin unread --base "$CLB" --spec docs/spec.md --closing 2>&1)"
+[[ "$("$STATE" renew unread --by owner 2>&1)" == RENEWED* && "$BOUT" == *renew* ]] && ok "a used-up set can be renewed as the refusal says, whatever ended it" || bad "renew after a stale last round: $BOUT"
+"$STATE" reset unread >/dev/null 2>&1; git reset -q --hard "$APPROVED_HEAD"
+begin unread 1; CLB="$(field "$SD/unread.candidate" base_sha)"
+append_reply unread APPROVE; printf 'x\n' > leftover.txt
+"$STATE" record unread "$CLAIM" >/dev/null 2>&1; rm -f leftover.txt
+printf 'unread\n' > app.txt; git commit -qam "a commit nobody read"
 BOUT="$("$STATE" begin unread --base "$CLB" --spec docs/spec.md 2>&1)"
 [[ "$BOUT" == *CAP_REACHED* && "$BOUT" != *"begin --closing"* ]] && ok "a set without a verdict is not offered a closing round" || bad "cap refusal without a verdict: $BOUT"
 BOUT="$("$STATE" begin unread --base "$CLB" --spec docs/spec.md --closing 2>&1)"; BRC=$?
@@ -480,6 +483,14 @@ append_reply late APPROVE; printf 'x\n' > leftover.txt
 "$STATE" record late "$CLAIM" >/dev/null 2>&1; rm -f leftover.txt
 BOUT="$("$STATE" begin late --base "$CLB" --spec docs/spec.md --closing 2>&1)"; BRC=$?
 [[ "$BRC" -eq 0 && "$BOUT" == *"closing_of=$LAST_READ"* ]] && ok "a stale last round leaves its fixes to the closing round, with no new commit needed" || bad "closing after a stale last round rc=$BRC $BOUT"
+CLAIM="$(sed -n 's/.* claim=\([0-9a-f]*\) .*/\1/p' <<<"$BOUT")"
+append_reply late REQUEST_CHANGES; printf 'moved\n' > app.txt; git commit -qam "a fix before the record"
+"$STATE" record late "$CLAIM" >/dev/null 2>&1; RRC=$?
+BOUT="$("$STATE" begin late --base "$CLB" --spec docs/spec.md --closing 2>&1)"; BRC=$?
+[[ "$RRC" -eq 11 && "$BRC" -eq 10 && "$BOUT" == *"had its closing round"* ]] && ok "a verdict on a candidate that moved spends the closing round" || bad "closing after a moved candidate rc=$RRC/$BRC $BOUT"
+sed -i.bak -e '/^reviewed_head=/d' -e '/^closing_used=/d' -e '/^blocked/d' "$SD/late.candidate"
+BOUT="$("$STATE" begin late --base "$CLB" --spec docs/spec.md --closing 2>&1)"
+[[ "$BOUT" == *CLOSING_REFUSED* && "$BOUT" == *"claimed before"* ]] && ok "a claim of an older version says why it has none" || bad "closing on an older claim: $BOUT"
 "$STATE" reset late >/dev/null 2>&1
 
 git reset -q --hard "$APPROVED_HEAD"
@@ -495,6 +506,9 @@ echo "== a second blocking round asks what the findings share =="
 begin nudge 3
 append_reply nudge REQUEST_CHANGES; NOUT="$("$STATE" record nudge "$CLAIM" 2>&1)"
 [[ "$NOUT" != *mechanism* ]] && ok "one blocking round is ordinary" || bad "early nudge: $NOUT"
+sed -i.bak 's/^status=.*/status=PENDING/' "$SD/nudge.review-state"
+NOUT="$("$STATE" record nudge "$CLAIM" 2>&1)"
+[[ "$NOUT" != *mechanism* ]] && ok "and a record repeated after an interruption counts it once" || bad "nudge after a repeated record: $NOUT"
 BOUT="$("$STATE" begin nudge --base "$(field "$SD/nudge.review-loop" base_sha)" --spec docs/spec.md 2>&1)"; CLAIM="$(sed -n 's/.* claim=\([0-9a-f]*\) .*/\1/p' <<<"$BOUT")"
 append_reply nudge REQUEST_CHANGES; NOUT="$("$STATE" record nudge "$CLAIM" 2>&1)"; NRC=$?
 [[ "$NRC" -eq 10 && "$NOUT" == *"2 verdicts in a row"* && "$NOUT" == *mechanism* ]] && ok "from the second one, record says to look for the shared mechanism" || bad "nudge rc=$NRC $NOUT"

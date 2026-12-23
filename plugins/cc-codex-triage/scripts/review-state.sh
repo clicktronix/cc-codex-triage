@@ -172,11 +172,13 @@ set_claim() { # field value
 judged() { # number of blocking verdicts in a row, this one included
   set_claim reviewed_head "$C_HEAD"
   set_claim blocked "$1"
-  [ -z "$(field "$CANDIDATE" closing_of)" ] || set_claim closing_used true
+  spend_closing
 }
+spend_closing() { [ -z "$(field "$CANDIDATE" closing_of)" ] || set_claim closing_used true; }
 # What is left at the cap, for the refusals there.
 at_the_cap() {
   if [ -n "$(field "$CANDIDATE" closing_used)" ]; then echo "this set of rounds had its closing round; more rounds need the user (renew)"
+  elif [ -f "$CANDIDATE" ] && ! grep -q '^reviewed_head=' "$CANDIDATE"; then echo "this thread was claimed before closing rounds kept the reviewed candidate; more rounds need the user (renew)"
   elif [ -z "$(field "$CANDIDATE" reviewed_head)" ]; then echo "no round of this set returned a verdict, so more rounds need the user (renew)"
   else echo "fixes made since the last reviewed candidate can have one closing round (begin --closing); more rounds need the user"; fi
 }
@@ -445,8 +447,8 @@ $FOOTER"
     # frequent target merges would otherwise use up the cap without a single new finding.
     INTEGRATION_OF=""; INTEGRATION_RETRY=""
     # A closing round is the one round past the cap in a set: it reads the fixes made since the last
-    # reviewed candidate, which would otherwise reach the target unread. Only a verdict makes a
-    # candidate reviewed and spends the round: a claim that failed or went stale does neither.
+    # reviewed candidate, which would otherwise reach the target unread. A verdict spends the round,
+    # one on a candidate that moved included; only a verdict on this candidate makes it reviewed.
     CLOSING_OF=""; CLOSING_USED="$(field "$CANDIDATE" closing_used)"
     REVIEWED_HEAD="$(field "$CANDIDATE" reviewed_head)"; BLOCKED="$(field "$CANDIDATE" blocked)"
     if $INTEGRATION; then
@@ -517,8 +519,8 @@ $FOOTER"
     LOG_BYTES="$(wc -c 2>/dev/null < "$STATE_DIR/$THREAD.log" | tr -d ' ')"; LOG_BYTES="${LOG_BYTES:-0}"
     LOG_GEN="$(cat "$STATE_DIR/$THREAD.log-gen" 2>/dev/null)" || LOG_GEN=""
     valid_decimal "$LOG_GEN" 9 || LOG_GEN=0
-    printf 'version=2\nhead=%s\ntree=%s\nbase_sha=%s\nspec_path=%s\ncap=%s\nloop_start_round=%s\nattempt=%s\nclaim_token=%s\nround_before=%s\nlog_bytes=%s\nlog_gen=%s\nintegration_of=%s\nintegration_retry=%s\nrefunded=%s\nclosing_of=%s\nclosing_used=%s\nreviewed_head=%s\nblocked=%s\ntimestamp=%s\n' \
-      "$HEAD_SHA" "$TREE_SHA" "$BASE_SHA" "$SPEC_PATH" "$CAP" "$LOOP_START" "$ATTEMPT" "$CLAIM_TOKEN" "$CURRENT_ROUND" "$LOG_BYTES" "$LOG_GEN" "$INTEGRATION_OF" "$INTEGRATION_RETRY" "$REFUNDED" "$CLOSING_OF" "$CLOSING_USED" "$REVIEWED_HEAD" "$BLOCKED" "$(timestamp)" \
+    printf 'version=2\nhead=%s\ntree=%s\nbase_sha=%s\nspec_path=%s\ncap=%s\nloop_start_round=%s\nattempt=%s\nclaim_token=%s\nround_before=%s\nlog_bytes=%s\nlog_gen=%s\nintegration_of=%s\nintegration_retry=%s\nrefunded=%s\nclosing_of=%s\nclosing_used=%s\nreviewed_head=%s\nblocked=%s\nblocked_before=%s\ntimestamp=%s\n' \
+      "$HEAD_SHA" "$TREE_SHA" "$BASE_SHA" "$SPEC_PATH" "$CAP" "$LOOP_START" "$ATTEMPT" "$CLAIM_TOKEN" "$CURRENT_ROUND" "$LOG_BYTES" "$LOG_GEN" "$INTEGRATION_OF" "$INTEGRATION_RETRY" "$REFUNDED" "$CLOSING_OF" "$CLOSING_USED" "$REVIEWED_HEAD" "$BLOCKED" "$BLOCKED" "$(timestamp)" \
       | atomic_write "$PREPARED" || exit 7
     # Checked after the journal is written, not before: each thread has its own lock, so two first
     # claims of one contract run side by side, and from here each is visible to the other. Whoever
@@ -589,6 +591,8 @@ $FOOTER"
       STALE_REASON=dispatch_candidate_mismatch
     fi
     if [ -n "$STALE_REASON" ]; then
+      # A verdict came, though not for this candidate: the round was given, as a stale attempt is.
+      [ "$VERDICT" = NONE ] || spend_closing
       write_state STALE "$VERDICT" false "$HEAD_SHA" "$TREE_SHA" "$(round_now)" "$STALE_REASON" || exit 1
       if [ "$STALE_REASON" = dispatch_incomplete ]; then
         echo "STALE ($STALE_REASON): no completed dispatch receipt; inspect the dispatch error before retrying within the remaining rounds" >&2
@@ -643,7 +647,7 @@ $FOOTER"
           echo "NO_FINDINGS: REQUEST_CHANGES without a single file:line finding; the attempt was not counted. Begin again and ask for the findings with their locations." >&2
           exit 10
         fi
-        BLOCKED="$(field "$CANDIDATE" blocked)"; valid_decimal "$BLOCKED" 7 || BLOCKED=0
+        BLOCKED="$(field "$CANDIDATE" blocked_before)"; valid_decimal "$BLOCKED" 7 || BLOCKED=0
         BLOCKED=$((BLOCKED + 1)); judged "$BLOCKED"
         [ "$BLOCKED" -lt 2 ] \
           || echo "$BLOCKED verdicts in a row block: before the next round, name the mechanism these findings share with the earlier ones. If two rounds in a row found defects in one mechanism, stop patching it: replace it with a simpler one, remove it, or ask the user to cut it from this change." >&2
@@ -667,7 +671,7 @@ $FOOTER"
         exit 10
         ;;
       *)
-        [ -z "$(field "$CANDIDATE" closing_of)" ] || set_claim closing_used true
+        spend_closing
         if [ "$C_ATTEMPT" -ge "$C_CAP" ]; then
           write_state CAP_REACHED "$VERDICT" false "$C_HEAD" "$C_TREE" "$CURRENT_ROUND" cap || exit 1
           echo "CAP_REACHED: no approval after $C_CAP round(s)" >&2
@@ -768,7 +772,7 @@ $FOOTER"
       ! approval_gap >/dev/null 2>&1 \
         || die 10 "RENEW_REFUSED: the recorded approval still covers this candidate"
     else
-      [ "$R_STATUS" = CAP_REACHED ] \
+      [ "$R_STATUS" = CAP_REACHED ] || { [ "$R_STATUS" != PENDING ] && loop_exhausted; } \
         || die 10 "RENEW_REFUSED: renew follows CAP_REACHED; the thread is $R_STATUS"
     fi
     [ -f "$LOOP_STATE" ] || die 10 "INVALID_CLAIM_STATE: no review loop to renew"
