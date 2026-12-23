@@ -410,6 +410,10 @@ grep -q 'no_id_here' "$SD/a8.last-error.jsonl" 2>/dev/null && ok "diag holds the
 [[ -s "$SD/a8.log" ]] && ok "audit record written despite no .id" || bad "log is empty/missing on the no-UUID path"
 grep -q 'round=0' "$SD/a8.log" 2>/dev/null && ok "logged as round=0 (paid, but belongs to no resumable thread)" || bad "round marker: $(sed -n 1p "$SD/a8.log" 2>/dev/null)"
 grep -q '^  FAKE_REPLY$' "$SD/a8.log" 2>/dev/null && ok "the reply body is in the audit record" || bad "reply body missing from the log"
+FAKE_CODEX_NOUUID=1 run a8 --read-only --model m-lost
+FAKE_CODEX_ARGV="$T/a8.argv" run a8
+A="$(tr '\0' '\n' < "$T/a8.argv")"
+[[ "$RC" -eq 0 && "$A" != *read-only* && "$A" != *m-lost* ]] && ok "a call that saved no session leaves its sandbox and model to no one" || bad "profile of a lost session: $A"
 
 echo "== lease: .active holds the dispatching PID during dispatch, gone after =="
 rm -rf "$SD"

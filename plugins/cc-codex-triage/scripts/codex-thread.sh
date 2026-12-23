@@ -748,8 +748,9 @@ fi
 # the lease, a concurrent --new --read-only could recreate the thread between this read and the
 # resume, and the stale `sandbox=configured` would resume the NEW session without -s read-only
 # (Codex then upgrades its persisted policy to the current config) and be written back.
+# Without a saved session it describes none: a call that ended without a session ID wrote it.
 P_SANDBOX=""
-if ! $ONESHOT && ! $RESET_ONLY && ! $FORCE_NEW && [[ -f "$PROFILE_FILE" && ! -L "$PROFILE_FILE" ]]; then
+if ! $ONESHOT && ! $RESET_ONLY && ! $FORCE_NEW && [[ -s "$ID_FILE" && -f "$PROFILE_FILE" && ! -L "$PROFILE_FILE" ]]; then
   P_MODEL="$(sed -n 's/^model=//p' "$PROFILE_FILE" | head -1)"
   P_EFFORT="$(sed -n 's/^effort=//p' "$PROFILE_FILE" | head -1)"
   P_SANDBOX="$(sed -n 's/^sandbox=//p' "$PROFILE_FILE" | head -1)"
