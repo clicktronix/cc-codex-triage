@@ -44,7 +44,8 @@
 #                             by thread-index.sh so an agent can pick an
 #                             existing thread instead of opening a new one.
 #   <thread>.last-error.jsonl raw Codex JSONL from the most recent failure
-#                             (removed on the next successful dispatch; every
+#                             (removed on the next successful dispatch or
+#                             detached launch; every
 #                             write is capped to the LAST 64 KB of the stream).
 #   <thread>.candidate        exact clean candidate captured by required /review.
 #   <thread>.review-state     latest machine-readable review/gate result.
@@ -744,7 +745,8 @@ if ! $ONESHOT; then
   # record is removed BEFORE dispatch so the watcher can never read an old
   # verdict against this run's PID.
   if [[ -n "$DETACH_READY_FILE" ]]; then
-    rm -f "$STATE_DIR/${THREAD}.detach-status"
+    # The last error goes with it: the watcher prints both as this run's.
+    rm -f "$STATE_DIR/${THREAD}.detach-status" "$DIAG_FILE"
     exec > "$STATE_DIR/${THREAD}.detach-output" 2> "$STATE_DIR/${THREAD}.detach-stderr"
     DETACH_CHILD=true
     # The handshake: the launcher polls this file for our PID and gives up after 5s, so it is written

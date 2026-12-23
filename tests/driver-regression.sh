@@ -651,6 +651,12 @@ SLOWISH="$T/slowish"; mkdir -p "$SLOWISH"
 printf '#!/usr/bin/env bash\nsleep 4\nexec "%s" "$@"\n' "$(command -v codex)" > "$SLOWISH/codex"; chmod +x "$SLOWISH/codex"
 OUT="$(cd "$REPO" && PATH="$SLOWISH:$PATH" CC_DISPATCH_WAIT=1 bash "$DISPATCH" d-bg --background <<< "hi" 2>"$T/derr")"; rc=$?
 [[ "$rc" -eq 0 && "$OUT" == "FAKE_REPLY" ]] && ok "--background waits past the foreground window and returns the reply" || bad "background rc=$rc out='$OUT' $(tail -2 "$T/derr")"
+echo "== a failure before Codex starts does not print an earlier diagnostic =="
+rm -rf "$SD"; mkdir -p "$SD"
+echo 'error of an earlier dispatch' > "$SD/d-old.last-error.jsonl"
+bash "$DISPATCH" d-old --require-existing <<< "hi" >/dev/null 2>"$T/derr"; rc=$?
+[[ "$rc" -eq 6 ]] && grep -q 'No existing thread' "$T/derr" && ! grep -q 'earlier dispatch' "$T/derr" \
+  && ok "only this dispatch's own error is shown" || bad "stale diagnostic rc=$rc: $(cat "$T/derr")"
 echo "== a slow git status does not cost the detached worker its handshake =="
 rm -rf "$SD"
 SLOWGIT="$T/slowgit"; mkdir -p "$SLOWGIT"
