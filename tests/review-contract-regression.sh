@@ -471,7 +471,7 @@ printf 'unread\n' > app.txt; git commit -qam "a commit nobody read"
 BOUT="$("$STATE" begin unread --base "$CLB" --spec docs/spec.md 2>&1)"
 [[ "$BOUT" == *CAP_REACHED* && "$BOUT" != *"begin --closing"* ]] && ok "a set without a verdict is not offered a closing round" || bad "cap refusal without a verdict: $BOUT"
 BOUT="$("$STATE" begin unread --base "$CLB" --spec docs/spec.md --closing 2>&1)"; BRC=$?
-[[ "$BRC" -eq 10 && "$BOUT" == *"no round of this set returned a verdict"* ]] && ok "and is refused one" || bad "closing over an unread candidate rc=$BRC $BOUT"
+[[ "$BRC" -eq 10 && "$BOUT" == *"no reviewed candidate is recorded"* ]] && ok "and is refused one" || bad "closing over an unread candidate rc=$BRC $BOUT"
 "$STATE" reset unread >/dev/null 2>&1
 git reset -q --hard "$APPROVED_HEAD"
 begin late 2; CLB="$(field "$SD/late.candidate" base_sha)"
@@ -484,13 +484,13 @@ append_reply late APPROVE; printf 'x\n' > leftover.txt
 BOUT="$("$STATE" begin late --base "$CLB" --spec docs/spec.md --closing 2>&1)"; BRC=$?
 [[ "$BRC" -eq 0 && "$BOUT" == *"closing_of=$LAST_READ"* ]] && ok "a stale last round leaves its fixes to the closing round, with no new commit needed" || bad "closing after a stale last round rc=$BRC $BOUT"
 CLAIM="$(sed -n 's/.* claim=\([0-9a-f]*\) .*/\1/p' <<<"$BOUT")"
-append_reply late REQUEST_CHANGES; printf 'moved\n' > app.txt; git commit -qam "a fix before the record"
+append_reply late COMMENT; printf 'moved\n' > app.txt; git commit -qam "a fix before the record"
 "$STATE" record late "$CLAIM" >/dev/null 2>&1; RRC=$?
 BOUT="$("$STATE" begin late --base "$CLB" --spec docs/spec.md --closing 2>&1)"; BRC=$?
-[[ "$RRC" -eq 11 && "$BRC" -eq 10 && "$BOUT" == *"had its closing round"* ]] && ok "a verdict on a candidate that moved spends the closing round" || bad "closing after a moved candidate rc=$RRC/$BRC $BOUT"
+[[ "$RRC" -eq 11 && "$BRC" -eq 10 && "$BOUT" == *"had its closing round"* ]] && ok "a reply on a candidate that moved spends the closing round, without a verdict too" || bad "closing after a moved candidate rc=$RRC/$BRC $BOUT"
 sed -i.bak -e '/^reviewed_head=/d' -e '/^closing_used=/d' -e '/^blocked/d' "$SD/late.candidate"
 BOUT="$("$STATE" begin late --base "$CLB" --spec docs/spec.md --closing 2>&1)"
-[[ "$BOUT" == *CLOSING_REFUSED* && "$BOUT" == *"claimed before"* ]] && ok "a claim of an older version says why it has none" || bad "closing on an older claim: $BOUT"
+[[ "$BOUT" == *CLOSING_REFUSED* && "$BOUT" == *"no reviewed candidate is recorded"* ]] && ok "a claim of an older version has none" || bad "closing on an older claim: $BOUT"
 "$STATE" reset late >/dev/null 2>&1
 
 git reset -q --hard "$APPROVED_HEAD"
@@ -501,6 +501,12 @@ printf 'later\n' > app.txt; git commit -qam "an edit with rounds left"
 BOUT="$("$STATE" begin early --base "$CLB" --spec docs/spec.md --closing 2>&1)"; BRC=$?
 [[ "$BRC" -eq 10 && "$BOUT" == *"rounds are left"* ]] && ok "with rounds left there is no uncounted round" || bad "closing with rounds left rc=$BRC $BOUT"
 "$STATE" reset early >/dev/null 2>&1
+
+begin torn 1; append_reply torn REQUEST_CHANGES; "$STATE" record torn "$CLAIM" >/dev/null 2>&1
+NORM="$T/norm"; mkdir -p "$NORM"; printf '#!/bin/sh\ncase "$*" in *.candidate*) exit 1;; esac\nexec /bin/rm "$@"\n' > "$NORM/rm"; chmod +x "$NORM/rm"
+PATH="$NORM:$PATH" "$STATE" renew torn --by owner >/dev/null 2>&1; RRC=$?
+[[ "$RRC" -ne 0 && "$("$STATE" renew torn --by owner 2>&1)" == "RENEWED torn: renewal 1,"* ]] && ok "an interrupted renewal is repeated, not counted twice" || bad "torn renewal rc=$RRC: $(cat "$SD/torn.review-loop")"
+"$STATE" reset torn >/dev/null 2>&1
 
 echo "== a second blocking round asks what the findings share =="
 begin nudge 3

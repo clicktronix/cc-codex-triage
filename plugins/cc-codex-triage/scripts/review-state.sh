@@ -178,8 +178,7 @@ spend_closing() { [ -z "$(field "$CANDIDATE" closing_of)" ] || set_claim closing
 # What is left at the cap, for the refusals there.
 at_the_cap() {
   if [ -n "$(field "$CANDIDATE" closing_used)" ]; then echo "this set of rounds had its closing round; more rounds need the user (renew)"
-  elif [ -f "$CANDIDATE" ] && ! grep -q '^reviewed_head=' "$CANDIDATE"; then echo "this thread was claimed before closing rounds kept the reviewed candidate; more rounds need the user (renew)"
-  elif [ -z "$(field "$CANDIDATE" reviewed_head)" ]; then echo "no round of this set returned a verdict, so more rounds need the user (renew)"
+  elif [ -z "$(field "$CANDIDATE" reviewed_head)" ]; then echo "no reviewed candidate is recorded for this set; more rounds need the user (renew)"
   else echo "fixes made since the last reviewed candidate can have one closing round (begin --closing); more rounds need the user"; fi
 }
 is_required() { [ -f "$LOOP_STATE" ] || [ -f "$CANDIDATE" ] || [ -f "$REVIEW_STATE" ] || [ -f "$PREPARED" ]; }
@@ -447,7 +446,7 @@ $FOOTER"
     # frequent target merges would otherwise use up the cap without a single new finding.
     INTEGRATION_OF=""; INTEGRATION_RETRY=""
     # A closing round is the one round past the cap in a set: it reads the fixes made since the last
-    # reviewed candidate, which would otherwise reach the target unread. A verdict spends the round,
+    # reviewed candidate, which would otherwise reach the target unread. Any reply spends the round,
     # one on a candidate that moved included; only a verdict on this candidate makes it reviewed.
     CLOSING_OF=""; CLOSING_USED="$(field "$CANDIDATE" closing_used)"
     REVIEWED_HEAD="$(field "$CANDIDATE" reviewed_head)"; BLOCKED="$(field "$CANDIDATE" blocked)"
@@ -591,8 +590,8 @@ $FOOTER"
       STALE_REASON=dispatch_candidate_mismatch
     fi
     if [ -n "$STALE_REASON" ]; then
-      # A verdict came, though not for this candidate: the round was given, as a stale attempt is.
-      [ "$VERDICT" = NONE ] || spend_closing
+      # A reply came, though not for this candidate: the round was given, as a stale attempt counts.
+      [ ! -s "$RECORD_TMP" ] || spend_closing
       write_state STALE "$VERDICT" false "$HEAD_SHA" "$TREE_SHA" "$(round_now)" "$STALE_REASON" || exit 1
       if [ "$STALE_REASON" = dispatch_incomplete ]; then
         echo "STALE ($STALE_REASON): no completed dispatch receipt; inspect the dispatch error before retrying within the remaining rounds" >&2
@@ -788,10 +787,11 @@ $FOOTER"
     esac
     R_ROUNDS="${R_ROUNDS:-$R_CAP}"
     [ "$R_ROUNDS" -le "$R_CAP" ] || die 1 "--rounds must be 1 up to the pinned cap ($R_CAP)"
+    # The finished claim goes first: an interruption then leaves a used-up set, which renew accepts again.
+    rm -f "$CANDIDATE" "$APPROVED" "$STATE_DIR/$THREAD.dispatch-receipt" || die 7 "cannot clear the finished claim"
     { printf 'version=1\nbase_sha=%s\nspec_path=%s\ncap=%s\nstart_round=%s\nattempts=%s\nrenewals=%s\nrenewed_by=%s\ntimestamp=%s\n' \
         "$R_BASE" "$R_SPEC" "$R_CAP" "$(round_now)" "$((R_CAP - R_ROUNDS))" "$R_COUNT" "$R_BY" "$(timestamp)"; } \
       | atomic_write "$LOOP_STATE" || exit 1
-    rm -f "$CANDIDATE" "$APPROVED" "$STATE_DIR/$THREAD.dispatch-receipt" || die 7 "cannot clear the finished claim"
     write_state RENEWED NONE false "$(head_sha 2>/dev/null || true)" "$(tree_sha 2>/dev/null || true)" "$(round_now)" "budget_renewed_by_$R_COUNT" >/dev/null 2>&1 || true
     echo "RENEWED $THREAD: renewal $R_COUNT, $R_ROUNDS round(s) authorized by $R_BY, attempts $((R_CAP - R_ROUNDS + 1))..$R_CAP of the pinned cap, $(round_now) round(s) used so far; base and spec unchanged"
     ;;
