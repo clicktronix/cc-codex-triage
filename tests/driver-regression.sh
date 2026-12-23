@@ -651,6 +651,15 @@ SLOWISH="$T/slowish"; mkdir -p "$SLOWISH"
 printf '#!/usr/bin/env bash\nsleep 4\nexec "%s" "$@"\n' "$(command -v codex)" > "$SLOWISH/codex"; chmod +x "$SLOWISH/codex"
 OUT="$(cd "$REPO" && PATH="$SLOWISH:$PATH" CC_DISPATCH_WAIT=1 bash "$DISPATCH" d-bg --background <<< "hi" 2>"$T/derr")"; rc=$?
 [[ "$rc" -eq 0 && "$OUT" == "FAKE_REPLY" ]] && ok "--background waits past the foreground window and returns the reply" || bad "background rc=$rc out='$OUT' $(tail -2 "$T/derr")"
+echo "== a slow git status does not cost the detached worker its handshake =="
+rm -rf "$SD"
+SLOWGIT="$T/slowgit"; mkdir -p "$SLOWGIT"
+printf '#!/usr/bin/env bash\ncase "$*" in *"status --porcelain"*) [ -e "%s/once" ] || { : > "%s/once"; sleep 6; } ;; esac\nexec "%s" "$@"\n' \
+  "$SLOWGIT" "$SLOWGIT" "$(command -v git)" > "$SLOWGIT/git"; chmod +x "$SLOWGIT/git"
+OUT="$(cd "$REPO" && PATH="$SLOWGIT:$PATH" FAKE_CODEX_CALLS="$T/slowgit.calls" bash "$DISPATCH" d-slowgit <<< "hi" 2>"$T/derr")"; rc=$?
+[[ "$rc" -eq 0 && "$OUT" == "FAKE_REPLY" && "$(wc -l < "$T/slowgit.calls" | tr -d ' ')" == 1 ]] && ! grep -q 'timed out' "$T/derr" \
+  && ok "the worker reports ready before the slow preflight" || bad "slow git rc=$rc out='$OUT' $(cat "$T/derr")"
+rm -rf "$SLOWGIT"
 echo "== a leftover child that cannot be signalled does not lose the reply =="
 python3 - "$(dirname "$DRIVER")/process-group.py" <<'PY' && ok "the reviewer's own exit status survives the cleanup" || bad "process-group lost the exit status to a cleanup error"
 import os, runpy, sys

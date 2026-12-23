@@ -747,6 +747,10 @@ if ! $ONESHOT; then
     rm -f "$STATE_DIR/${THREAD}.detach-status"
     exec > "$STATE_DIR/${THREAD}.detach-output" 2> "$STATE_DIR/${THREAD}.detach-stderr"
     DETACH_CHILD=true
+    # The handshake: the launcher polls this file for our PID and gives up after 5s, so it is written
+    # before the preflight, whose git status can take longer. A later failure reaches the watcher
+    # through detach-status. The parent owns the file and removes it.
+    printf '%s' "$$" > "$DETACH_READY_FILE"
   fi
 fi
 
@@ -868,18 +872,6 @@ if ! $ONESHOT; then
 fi
 SANDBOX_ARGS=()
 [[ "$SANDBOX_MODE" != read-only ]] || SANDBOX_ARGS+=( -s read-only )
-
-# ── detach handshake (child side) ─────────────────────────────────────────
-# A --detach launcher handed us --detach-child and is polling that file for our
-# PID. Written only AFTER the lease is held (acquired above, before any
-# thread-state mutation) and every preflight passed, so a DETACHED report
-# proves this dispatch already owns the thread. The parent owns the
-# READY file and removes it — NEVER delete it here.
-if ! $ONESHOT && [[ -n "$DETACH_READY_FILE" ]]; then
-  # (The canonical sidecar boundary + status slate were established right
-  # after lease acquisition, above — here we only publish the PID.)
-  printf '%s' "$$" > "$DETACH_READY_FILE"
-fi
 
 # ── interruptible dispatch ────────────────────────────────────────────────
 # codex runs in the BACKGROUND with `wait`: bash defers a trap until the current
