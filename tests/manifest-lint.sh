@@ -39,6 +39,11 @@ check_manifest() { # $1=file  $2..=required frontmatter keys
     return
   fi
 
+  # A plain YAML scalar cannot hold ": "; a strict parser then drops the whole block.
+  if awk -v c="$close" 'NR>1 && NR<c && /^[a-z-]+: [^"\047].*: /{exit 1}' "$f"; then ok; else
+    bad "$rel: an unquoted frontmatter value contains ': '"
+  fi
+
   # 3. Every required key is present INSIDE the frontmatter, not merely
   #    somewhere in the prose below it. A requirement written `key=value`
   #    asserts the VALUE too: for disable-model-invocation, presence is not the

@@ -1,5 +1,5 @@
 ---
-description: Asks Codex a read-only question answered from the local repository and general knowledge: how something works here, whether a helper already exists, the idiomatic way to do it. For current external sources use /research.
+description: "Asks Codex a read-only question answered from the local repository and general knowledge: how something works here, whether a helper already exists, the idiomatic way to do it. For current external sources use /research."
 argument-hint: '[--thread <name>] [--topic <text>] [--oneshot] [--model <m>] [--effort <e>] <question>'
 allowed-tools: Bash(${CLAUDE_PLUGIN_ROOT}/scripts/review-state.sh *), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/codex-thread.sh *)
 ---
