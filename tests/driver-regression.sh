@@ -656,6 +656,15 @@ CUT="$(printf 'token=abcdefghijklmnop \342\206\222 end' | tail -c 5 | LC_ALL=en_
 [[ "$rc" -eq 0 && "$CUT" == *end ]] && ok "redact.sh survives a tail that starts inside a character" || bad "redact rc=$rc out='$CUT'"
 CUT="$(printf '\222 token=abcdefghijklmnop sk-abcdefghijkl\342\200\224x' | bash "$(dirname "$DRIVER")/redact.sh")"
 [[ "$CUT" == *"token=[redacted]"* && "$CUT" == *"$(printf '[redacted]\342\200\224x')" ]] && ok "it still masks what follows, and leaves the next character whole" || bad "redact after a cut: '$CUT'"
+CUT="$(printf 'sk-abcdef…abcdefghijklmnop x\nsk-abcdefghijkl…WXYZ1234 y\n' | bash "$(dirname "$DRIVER")/redact.sh")"
+[[ "$CUT" == $'sk-abcdef…[redacted] x\nsk-abcdef…[redacted] y' ]] \
+  && ok "a key that already carries an ellipsis is masked to its end" || bad "redact with an ellipsis: '$CUT'"
+WORDS='docs/task-management.md:12 risk-assessment disk-utilization'
+CUT="$(bash "$(dirname "$DRIVER")/redact.sh" <<< "$WORDS")"
+[[ "$CUT" == "$WORDS" ]] && ok "a word that contains sk- is not a key" || bad "words masked: '$CUT'"
+CUT="$(printf '%s\n' '{"m":"\nsk-abcdefghijklmnop"} KEYsk-abcdefghijklmnop k=sk-abcdefghijklmnop' | bash "$(dirname "$DRIVER")/redact.sh")"
+[[ "$CUT" == '{"m":"\nsk-abcdef…[redacted]"} KEYsk-abcdef…[redacted] k=sk-abcdef…[redacted]' ]] \
+  && ok "a key after an escaped newline, a capital or a sign still is" || bad "keys left: '$CUT'"
 rm -rf "$SD"
 SLOWBIN2="$T/slowbin2"; mkdir -p "$SLOWBIN2"
 printf '#!/usr/bin/env bash\ntrap "kill %%1 2>/dev/null; exit 143" TERM\nsleep 60 &\nwait %%1\n' > "$SLOWBIN2/codex"
