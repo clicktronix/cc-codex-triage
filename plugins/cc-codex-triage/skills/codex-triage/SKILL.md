@@ -50,13 +50,14 @@ changed inputs. Coordinate heavy checks with the owner. Spawn no nested reviewer
 - **attempt**: a claimed required-review round that counts against its cap.
 - `--once`: one pass instead of iterating.
 - `--oneshot`: one pass in an ephemeral Codex session with no thread state and no log, for a
-  question with no follow-up.
+  question with no follow-up. It is lost when it outlives the Bash timeout.
 - `--background`: where a call runs (see Long dispatches), not how many passes follow.
 
 ## Threads
 
-Use one task per thread. Reuse a named thread only when its topic still matches;
-otherwise choose a distinct name. Default names use the branch or standalone directory.
+Use one task per thread; the shared `ask` thread for one-off questions is the exception. Reuse a
+named thread only when its topic still matches; otherwise choose a distinct name. The command file
+sets the default name.
 
 Threads are scoped to the current Git worktree or, outside Git, the physical working
 directory. Only required review needs Git. Retain a worktree through its review and delivery.
@@ -64,7 +65,7 @@ directory. Only required review needs Git. Retain a worktree through its review 
 **Model and effort.** A thread records the model and effort from the first dispatch that
 names them, and later dispatches reuse them. An explicit different value replaces the recorded one,
 and the driver prints the change. Until something is recorded, Codex's own configuration applies.
-`--oneshot` records nothing. Commands forward `--model` / `--effort` only when supplied.
+`--oneshot` records nothing.
 
 **Sandbox.** A thread keeps the sandbox it was created with. Created with `--read-only` (`/ask`,
 `/research`, `/debate`), every later call on it is read-only, `/reply` included. Created without it
@@ -95,9 +96,9 @@ On a non-zero exit, act per this table.
 | 5 | Tracked files changed under `--strict` (required review only) | Show the diff; inspect before continuing |
 | 6 | `--require-existing` found no thread | Start one with `/ask`, `/review` or `/plan` |
 | 7 | Invalid context directory, unsafe state or a busy lock | Follow the diagnostic; retry when it says busy |
-| 8 | Several threads match | Choose one it lists with `--thread` |
+| 8 | Several threads match, or a saved review may belong to another branch | Ask once which to use, then pass it with `--thread` |
 | 10 | Thread busy, or a `review-state.sh` outcome named on stderr | Wait for a busy thread or use another `--thread`; otherwise follow the named marker |
-| 11 | `STALE`: candidate changed or dispatch incomplete | See Outcomes in required-review.md |
+| 11 | `STALE`: candidate changed or dispatch incomplete | From a dispatch: `abort` if no reply was logged, otherwise `record`. From `record` or `check`: see Outcomes in required-review.md |
 | 13 | Candidate not clean, or spec untracked or a symlink; nothing was claimed | The owner commits or cleans it, then repeat `begin` |
 | 14 | Prompt header or footer differs from the claim; nothing was dispatched | Rebuild it with `review-state.sh header` and `footer` |
 | 20 | Long dispatch still running; the worker is unaffected | See Long dispatches; do not dispatch the turn again |
