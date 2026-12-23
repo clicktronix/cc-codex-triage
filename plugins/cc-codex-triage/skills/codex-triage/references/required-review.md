@@ -66,8 +66,8 @@ The first round pins base, spec, and cap for the life of the thread; `renew` kee
    CC_CODEX_REQUIRED_REVIEW APPROVE thread=<thread> head=<sha> tree=<sha> base_sha=<sha> spec_path=<path>
    ```
 
-   `check` exits 11 while the checkout differs from the approved candidate. Restore it and repeat
-   `check`: the approval stays recorded. The owner applies its separate publication permissions.
+   `check` exits 11 while the checkout differs from the approved candidate; the approval stays recorded. Set other
+   changes aside without discarding them and repeat `check`. A newer commit needs its own round. The owner applies its separate publication permissions.
 
 ### Integration round
 

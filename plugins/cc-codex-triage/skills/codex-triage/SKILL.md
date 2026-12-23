@@ -98,7 +98,7 @@ On a non-zero exit, act per this table.
 | 7 | Invalid context directory, unsafe state or a busy lock | Follow the diagnostic; retry when it says busy |
 | 8 | Several threads match, or a saved review may belong to another branch | Ask once which to use, then pass it with `--thread` |
 | 10 | Thread busy, or a `review-state.sh` outcome named on stderr | Wait for a busy thread or use another `--thread`; otherwise follow the named marker |
-| 11 | `STALE`: candidate changed or dispatch incomplete | From a dispatch: `abort` if no reply was logged, otherwise `record`. From `record` or `check`: see Outcomes in required-review.md |
+| 11 | `STALE`: candidate changed or dispatch incomplete | From a dispatch: `abort` if no reply was logged, otherwise `record`. From `record`: see Outcomes in required-review.md. From `check`: the approval stays recorded; see step 4 there |
 | 13 | Candidate not clean, or spec untracked or a symlink; nothing was claimed | The owner commits or cleans it, then repeat `begin` |
 | 14 | Prompt header or footer differs from the claim; nothing was dispatched | Rebuild it with `review-state.sh header` and `footer` |
 | 20 | Long dispatch still running; the worker is unaffected | See Long dispatches; do not dispatch the turn again |
