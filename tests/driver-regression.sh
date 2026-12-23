@@ -896,6 +896,8 @@ IDX_FROM_OUTSIDE="$(cd "$T" && CLAUDE_PROJECT_DIR="$REPO" bash "$IDXSH" --tsv 2>
 printf '%s\n' "$IDX_FROM_OUTSIDE" | awk -F'\t' '$1=="ix"{found=1} END{exit !found}' \
   && ok "thread-index follows CLAUDE_PROJECT_DIR when the caller cwd drifts" \
   || bad "thread-index ignored the project root outside cwd: $IDX_FROM_OUTSIDE"
+[[ "$(bash "$IDXSH" --tsv | awk -F'\t' '$1=="ix"{print $5}')" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}\ [0-9]{2}:[0-9]{2} ]] \
+  && ok "LAST_ACTIVITY is a plain date and time" || bad "LAST_ACTIVITY: $(bash "$IDXSH" --tsv)"
 touch -t 202001010000 "$SD/ix.id"
 printf '%s\t' "$(bash "$IDXSH" --tsv | awk -F'\t' '$1=="ix"{print $5}')" | grep -q '^2020' \
   && bad "LAST_ACTIVITY still reads the .id mtime" || ok "LAST_ACTIVITY tracks the log, not thread creation"
