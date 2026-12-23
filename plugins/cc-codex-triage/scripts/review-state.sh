@@ -1,17 +1,7 @@
 #!/usr/bin/env bash
 # Machine-readable required-review state bound to an exact clean Git candidate.
 #
-# begin <thread> --base <ref> --spec <repo-relative-path> [--cap N]
-#                                capture a clean HEAD/tree candidate
-# header <thread> | footer <thread>
-#                                the generated first and last lines of the round's prompt
-# advisory-check <thread>        refuse advisory use of a required thread
-# mode <thread>                  print required or advisory; reads only
-# record <thread> <claim-token>   record the latest post-begin verdict
-# abort <thread> <dispatch-failure|timeout|tool-failure> <claim-token>
-#                                release a pending round after no dispatch result
-# check <thread>                 verify APPROVE still covers current HEAD/tree
-# reset <thread>                 clear terminal/review state when no dispatch is live
+# The verbs are in `usage` below; the README's "Contract for callers" says what they promise.
 set -u
 
 SELF_DIR="$(cd "$(dirname "$0")" && pwd)"
@@ -309,7 +299,7 @@ acquire_review_lock
 
 case "$VERB" in
   header|preflight)
-    # The four header lines are copied from the claimed candidate, never typed. `preflight`
+    # The header lines are copied from the claimed candidate, never typed. `preflight`
     # compares a prompt with them and with the footer BEFORE the dispatch: a short SHA or a wrong
     # spec path used to surface only after the call, as STALE (prompt_scope_mismatch), with the
     # round used up.
@@ -327,16 +317,15 @@ case "$VERB" in
     H_BASE="$(field "$CANDIDATE" base_sha)"; H_HEAD="$(field "$CANDIDATE" head)"; H_SPEC="$(field "$CANDIDATE" spec_path)"
     [ -n "$H_BASE" ] && [ -n "$H_HEAD" ] && [ -n "$H_SPEC" ] || die 10 "INVALID_CLAIM_STATE: candidate record is incomplete"
     HEADER="$(printf 'REQUIRED_REVIEW\nBASE_SHA: %s\nCANDIDATE_SHA: %s\nSPEC_PATH: %s' "$H_BASE" "$H_HEAD" "$H_SPEC")"
-    if [ "$VERB" = header ]; then
-      printf '%s\n' "$HEADER"
-      # What an uncounted round is for, after the four lines the claim is checked by.
-      H_INTEG="$(field "$CANDIDATE" integration_of)"; H_CLOSING="$(field "$CANDIDATE" closing_of)"
-      [ -z "$H_INTEG" ] || echo "INTEGRATION_ROUND: $(git rev-parse "$H_HEAD^2" 2>/dev/null) was merged into the approved candidate $H_INTEG. Commits it brings that are not on the target branch were reviewed by nobody: review those in full. Then review the merge: how the two sides work together, and every conflict resolution (git show --remerge-diff $H_HEAD, or git show --cc $H_HEAD where .git is read-only)."
-      [ -z "$H_CLOSING" ] || echo "CLOSING_ROUND: earlier rounds covered the candidate up to $H_CLOSING. This is a follow-up round over the changes $H_CLOSING..$H_HEAD and what they touch."
-      exit 0
-    fi
+    # What an uncounted round is for, after the four lines `record` reads again.
+    H_INTEG="$(field "$CANDIDATE" integration_of)"; H_CLOSING="$(field "$CANDIDATE" closing_of)"
+    [ -z "$H_INTEG" ] || HEADER="$HEADER
+INTEGRATION_ROUND: $(git rev-parse "$H_HEAD^2" 2>/dev/null) was merged into the approved candidate $H_INTEG. Commits it brings that are not on the target branch were reviewed by nobody: review those in full. Then review the merge: how the two sides work together, and every conflict resolution (git show --remerge-diff $H_HEAD, or git show --cc $H_HEAD where .git is read-only)."
+    [ -z "$H_CLOSING" ] || HEADER="$HEADER
+CLOSING_ROUND: earlier rounds covered the candidate up to $H_CLOSING. This is a follow-up round over the changes $H_CLOSING..$H_HEAD and what they touch."
+    if [ "$VERB" = header ]; then printf '%s\n' "$HEADER"; exit 0; fi
     PROMPT_IN="$(cat)"
-    [ "$(printf '%s\n' "$PROMPT_IN" | head -n 4)" = "$HEADER" ] \
+    [ "$(printf '%s\n' "$PROMPT_IN" | head -n "$(printf '%s\n' "$HEADER" | wc -l | tr -d ' ')")" = "$HEADER" ] \
       || die 14 "PROMPT_SCOPE_MISMATCH before dispatch: the prompt must begin with exactly these lines (review-state.sh header $THREAD):
 $HEADER"
     for H_LINE in "BASE_SHA: $H_BASE" "CANDIDATE_SHA: $H_HEAD" "SPEC_PATH: $H_SPEC" REQUIRED_REVIEW; do

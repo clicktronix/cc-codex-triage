@@ -14,6 +14,7 @@ DISPATCH="$PLUGIN/scripts/dispatch.sh"
 
 T="$(mktemp -d "${TMPDIR:-/tmp}/cc-review-test.XXXXXX")"
 trap 'rm -rf "$T"' EXIT
+mkdir -p "$T/tmp"; export TMPDIR="$T/tmp"
 mkdir -p "$T/bin"
 cat > "$T/bin/codex" <<'STUB'
 #!/usr/bin/env bash
@@ -428,6 +429,10 @@ closing
 [[ "$BRC" -eq 0 && "$BOUT" == *"attempt=1/1 closing_of=$REVIEWED"* ]] && ok "the closing round claims without a renewal" || bad "closing rc=$BRC $BOUT"
 HOUT="$("$STATE" header close)"
 [[ "$HOUT" == *"CLOSING_ROUND"* && "$HOUT" == *"$REVIEWED..$(git rev-parse HEAD)"* && "$HOUT" != *[Bb]locking* ]] && ok "its header limits the round to the last fixes and leaves what blocks to the lens" || bad "closing header: $HOUT"
+FTR="$("$STATE" footer close)"
+printf '%s\nbody\n%s\n' "$(head -n 4 <<< "$HOUT")" "$FTR" | "$STATE" preflight close >/dev/null 2>&1; RC=$?
+printf '%s\nbody\n%s\n' "$HOUT" "$FTR" | "$STATE" preflight close >/dev/null 2>&1; RC2=$?
+[[ "$RC" -eq 14 && "$RC2" -eq 0 ]] && ok "a prompt without its scope line is refused before the paid call" || bad "closing preflight rc=$RC/$RC2"
 "$STATE" abort close timeout "$CLAIM" >/dev/null 2>&1
 closing
 [[ "$BRC" -eq 0 ]] && ok "a technical failure does not use it up" || bad "closing after abort rc=$BRC $BOUT"
