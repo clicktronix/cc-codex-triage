@@ -661,7 +661,7 @@ $FOOTER"
         BLOCKED="$(field "$CANDIDATE" blocked_before)"; valid_decimal "$BLOCKED" 7 || BLOCKED=0
         BLOCKED=$((BLOCKED + 1)); judged "$BLOCKED"
         [ "$BLOCKED" -lt 2 ] \
-          || echo "$BLOCKED verdicts in a row block: before the next round, name the mechanism these findings share and apply \"Two blocking rounds in a row\" in skills/codex-triage/SKILL.md" >&2
+          || echo "$BLOCKED verdicts in a row block. If these findings share a mechanism with the earlier ones, before the next round apply \"Two blocking rounds in a row\" in skills/codex-triage/SKILL.md" >&2
         if [ "$C_ATTEMPT" -ge "$C_CAP" ]; then
           write_state CAP_REACHED REQUEST_CHANGES false "$C_HEAD" "$C_TREE" "$CURRENT_ROUND" cap || exit 1
           if [ "$BLOCKING_REASON" = unlocated_findings ]; then

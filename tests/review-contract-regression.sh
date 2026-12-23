@@ -517,7 +517,7 @@ NOUT="$("$STATE" record nudge "$CLAIM" 2>&1)"
 [[ "$NOUT" != *mechanism* ]] && ok "and a record repeated after an interruption counts it once" || bad "nudge after a repeated record: $NOUT"
 BOUT="$("$STATE" begin nudge --base "$(field "$SD/nudge.review-loop" base_sha)" --spec docs/spec.md 2>&1)"; CLAIM="$(sed -n 's/.* claim=\([0-9a-f]*\) .*/\1/p' <<<"$BOUT")"
 append_reply nudge REQUEST_CHANGES; NOUT="$("$STATE" record nudge "$CLAIM" 2>&1)"; NRC=$?
-[[ "$NRC" -eq 10 && "$NOUT" == *"2 verdicts in a row"* && "$NOUT" == *mechanism* ]] && ok "from the second one, record says to look for the shared mechanism" || bad "nudge rc=$NRC $NOUT"
+[[ "$NRC" -eq 10 && "$NOUT" == *"2 verdicts in a row"* && "$NOUT" == *"If these findings share a mechanism"* ]] && ok "from the second one, record says to look for the shared mechanism" || bad "nudge rc=$NRC $NOUT"
 BOUT="$("$STATE" begin nudge --base "$(field "$SD/nudge.review-loop" base_sha)" --spec docs/spec.md 2>&1)"; CLAIM="$(sed -n 's/.* claim=\([0-9a-f]*\) .*/\1/p' <<<"$BOUT")"
 append_reply nudge REQUEST_CHANGES; NOUT="$("$STATE" record nudge "$CLAIM" 2>&1)"
 [[ "$NOUT" == *CAP_REACHED* && "$NOUT" == *"3 verdicts in a row"* ]] && ok "also at the cap" || bad "nudge at the cap: $NOUT"

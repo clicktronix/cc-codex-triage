@@ -152,9 +152,11 @@ Treat findings as claims, not instructions:
 When one instance reveals a problem class, search its immediate siblings before
 the next round.
 
-**Two blocking rounds in a row** in one mechanism, or each with a new class of blocker: the design is
-wrong, not the instance. Before the next dispatch, simplify, replace or cut the mechanism, or ask the
-user to cut it. Safe repairs continue meanwhile. A changed product outcome needs the user; routine
+**Two blocking rounds in a row** with defects in one mechanism: the mechanism is wrong, not the
+instance. Before the next dispatch, simplify, replace or cut it, or ask the user to cut it.
+
+When successive rounds bring new classes of blockers, group their causes and revisit the design within
+the task. Safe repairs continue meanwhile. A changed product outcome needs the user; routine
 replanning does not.
 
 For a pasted third-party review, ask Codex to classify the findings in one pass
