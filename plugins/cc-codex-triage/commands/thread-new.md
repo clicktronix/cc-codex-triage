@@ -15,11 +15,10 @@ Plugin state is archived first; required-review state and any recorded approval 
 2. Run `"${CLAUDE_PLUGIN_ROOT}/scripts/status.sh"` and read `<thread>.topic` and the end of `<thread>.log` in the state directory it prints. Then reset one thread at a time:
 
    ```bash
-   "${CLAUDE_PLUGIN_ROOT}/scripts/codex-thread.sh" "$THREAD" --reset-only </dev/null || exit $?
-   echo "Thread '$THREAD' reset. The next command targeting it starts fresh."
+   "${CLAUDE_PLUGIN_ROOT}/scripts/codex-thread.sh" "$THREAD" --reset-only </dev/null
    ```
 
-3. Report the reset and archive location briefly. The archive and the Codex rollout history stay.
+3. Report what it printed: the reset and the archive, or that there was nothing to reset. The archive and the Codex rollout history stay.
 
 ## When to use
 

@@ -175,34 +175,25 @@ for command in ask debate plan reply research review thread; do
     *'[--model <m>]'*'[--effort <e>]'*) ok ;;
     *) bad "commands/$command.md: argument-hint must offer [--model <m>] [--effort <e>], got: $hint" ;;
   esac
-  # Two spellings are accepted on purpose. A recipe the suite executes with `bash -c`
-  # (research, debate) must use the real shell form `${MODEL:+--model "$MODEL"}`; a recipe
-  # that is documentation pseudo-syntax alongside `[--topic "<text>"]` keeps the bracketed form.
-  grep -qE -- '(\[--model "\$MODEL"\] \[--effort "\$EFFORT"\]|\$\{MODEL:\+--model "\$MODEL"\} \$\{EFFORT:\+--effort "\$EFFORT"\})' "$file" \
+  grep -qF -- '`--model <m>` and `--effort <e>` to the `dispatch.sh` line only when supplied' "$file" \
     && ok \
-    || bad "commands/$command.md: its dispatch recipe does not forward --model/--effort to the driver"
+    || bad "commands/$command.md: does not say to append --model/--effort to its recipe when supplied"
+  grep -q 'scripts/dispatch\.sh' "$file" && ! grep -q 'scripts/codex-thread\.sh' "$file" \
+    && ok \
+    || bad "commands/$command.md must dispatch through dispatch.sh, which survives the caller's timeout"
 done
+# zsh keeps an unquoted ${X:+--flag "$X"} as one word, so the driver sees an unknown flag.
+if grep -RnE '\$\{[A-Z_]+:\+[^}]*[[:space:]]' "$ROOT/plugins/cc-codex-triage/commands" "$ROOT/plugins/cc-codex-triage/skills"; then
+  bad "a recipe puts a flag and its value in one expansion"
+else
+  ok
+fi
 
 echo "== command routing boundaries =="
-for command in ask thread; do
-  file="$ROOT/plugins/cc-codex-triage/commands/$command.md"
-  if grep -q 'scripts/codex-thread\.sh' "$file" && ! grep -q 'scripts/dispatch\.sh' "$file"; then
-    ok
-  else
-    bad "commands/$command.md must use the foreground driver directly"
-  fi
-done
-for command in review plan research debate; do
-  file="$ROOT/plugins/cc-codex-triage/commands/$command.md"
-  grep -q 'scripts/dispatch\.sh' "$file" \
-    && ok \
-    || bad "commands/$command.md must use the long-dispatch wrapper"
-done
-
 ASK_ALLOWED="$(awk 'NR>1 && /^---$/{exit} /^allowed-tools:/{sub(/^allowed-tools:[[:space:]]*/, ""); print; exit}' "$ROOT/plugins/cc-codex-triage/commands/ask.md")"
-[[ "$ASK_ALLOWED" == 'Bash(${CLAUDE_PLUGIN_ROOT}/scripts/review-state.sh *), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/codex-thread.sh *)' ]] \
+[[ "$ASK_ALLOWED" == 'Bash(${CLAUDE_PLUGIN_ROOT}/scripts/review-state.sh *), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/dispatch.sh *)' ]] \
   && ok \
-  || bad "commands/ask.md must grant only the driver and the advisory-check it executes"
+  || bad "commands/ask.md must grant only the dispatch wrapper and the advisory-check it executes"
 
 REPLY_ALLOWED="$(awk 'NR>1 && /^---$/{exit} /^allowed-tools:/{sub(/^allowed-tools:[[:space:]]*/, ""); print; exit}' "$ROOT/plugins/cc-codex-triage/commands/reply.md")"
 EXPECTED_REPLY='Read, Bash(${CLAUDE_PLUGIN_ROOT}/scripts/state-dir.sh *), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/thread-index.sh *), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/review-state.sh *), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/dispatch.sh *)'

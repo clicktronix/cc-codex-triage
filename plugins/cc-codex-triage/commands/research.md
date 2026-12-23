@@ -44,11 +44,11 @@ APPROVE loop or delivery marker.
    ```bash
    THREAD="${THREAD:-$("${CLAUDE_PLUGIN_ROOT}/scripts/thread-name.sh" research)}"
    "${CLAUDE_PLUGIN_ROOT}/scripts/review-state.sh" advisory-check "$THREAD" || exit $?
-   "${CLAUDE_PLUGIN_ROOT}/scripts/dispatch.sh" "$THREAD" --read-only --search ${BACKGROUND:+--background} \
-     ${MODEL:+--model "$MODEL"} ${EFFORT:+--effort "$EFFORT"} <<< "$PROMPT"
+   "${CLAUDE_PLUGIN_ROOT}/scripts/dispatch.sh" "$THREAD" --read-only --search ${BACKGROUND:+--background} <<< "$PROMPT"
    ```
 
-   `--model` / `--effort` are forwarded only when supplied. On a non-zero exit, act per the Exit codes table of the skill `codex-triage`.
+   Append `--model <m>` and `--effort <e>` to the `dispatch.sh` line only when supplied.
+   On a non-zero exit, act per the Exit codes table of the skill `codex-triage`.
 
 4. Check consequential claims and citations before relying on them. Present a concise
    synthesis with supporting links and remaining uncertainty; retain the full thread

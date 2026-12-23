@@ -11,13 +11,11 @@ The first round pins base, spec, and cap for the life of the thread; `renew` kee
 1. Claim the round before the dispatch:
 
    ```bash
-   BEGIN_RESULT=$("${CLAUDE_PLUGIN_ROOT}/scripts/review-state.sh" begin "$THREAD" \
-     --base "$BASE" --spec "$SPEC_PATH" ${CAP:+--cap "$CAP"}) || exit $?
-   CLAIM_TOKEN="${BEGIN_RESULT##* claim=}"
-   CLAIM_TOKEN="${CLAIM_TOKEN%% *}"
+   "${CLAUDE_PLUGIN_ROOT}/scripts/review-state.sh" begin "$THREAD" --base "$BASE" --spec "$SPEC_PATH"
    ```
 
-   - Omit `--cap` to use 7 on a new thread or its pinned cap on resume (1–7).
+   - The printed line holds `claim=<token>`. Pass that value to `abort` or `record` as `$CLAIM_TOKEN`.
+   - Append `--cap <n>` (1–7) only to pin another cap than 7 on a new thread.
    - If the claim was interrupted, repeat `begin` for the same candidate to finish it.
    - A refusal blocks this review attempt and delivery, not unrelated safe work. Preserve WIP; let
      the owner prepare a clean candidate instead of downgrading the gate.
@@ -26,23 +24,18 @@ The first round pins base, spec, and cap for the life of the thread; `renew` kee
 
    After integrating the target into an approved candidate, see [Integration round](#integration-round).
 
-2. The prompt begins with the header lines and ends with the footer lines. Generate both:
+2. Compose `$PROMPT`:
+   - Every round: the intent and the full base-to-candidate scope. A closing or integration round
+     takes its scope from the generated header instead.
+   - First round: the chosen lens. Later rounds: what changed and which findings to re-check.
+   - No verdict instruction: the generated footer is the only one.
+
+3. Dispatch it between the generated header and footer, with mutation detection enabled:
 
    ```bash
-   HEADER="$("${CLAUDE_PLUGIN_ROOT}/scripts/review-state.sh" header "$THREAD")"
-   FOOTER="$("${CLAUDE_PLUGIN_ROOT}/scripts/review-state.sh" footer "$THREAD")"
-   ```
-
-   - Copy both unchanged, each header line once. `dispatch.sh` exits 14 without dispatching when they
-     differ, and the claim stays live.
-   - Between them put the intent, the full base-to-candidate scope and the chosen lens. A closing or
-     integration round takes its scope from its extra header line instead.
-   - The footer is the round's only verdict instruction, on the first round and on every resumed one.
-
-3. Dispatch with mutation detection enabled:
-
-   ```bash
-   "${CLAUDE_PLUGIN_ROOT}/scripts/dispatch.sh" "$THREAD" --strict <<< "$PROMPT"
+   { "${CLAUDE_PLUGIN_ROOT}/scripts/review-state.sh" header "$THREAD" && printf '%s\n' "$PROMPT" \
+       && "${CLAUDE_PLUGIN_ROOT}/scripts/review-state.sh" footer "$THREAD"; } \
+     | "${CLAUDE_PLUGIN_ROOT}/scripts/dispatch.sh" "$THREAD" --strict
    ```
 
    Append `--model` / `--effort` only when supplied. To keep working in another worktree meanwhile,
@@ -117,7 +110,8 @@ covers its own candidate. Take the first step that applies:
 1. **There are fixes since the last candidate a verdict covered.** Commit them and claim
    `begin … --closing`, without asking. It reviews only those changes, and its `APPROVE` covers the
    candidate. Each set has one closing round: any reply spends it, a `STALE` one too, and a failed
-   call does not. On `CLOSING_REFUSED` go on to step 2. After an approval, file optional notes as follow-up work instead of fixing them.
+   call does not. On `CLOSING_REFUSED` go on to step 2.
+   After an approval, return optional notes to the owner; do not fix them on this candidate.
 2. **The user already authorized more rounds.** Go to step 4. One authorization covers one renewal.
 3. **Otherwise stop rounds and delivery.** Report the missing approval to the owner once and continue
    safe repairs. Ask the user to choose:
@@ -151,6 +145,8 @@ thread.
 A pending claim whose token was lost: read the `claim_token` line of `<thread>.candidate` in
 the state directory (`/status` prints it), then `record` when its dispatch completed or
 `abort` otherwise.
+
+A session that is gone (resume keeps exiting 4): `abort` the claim, then do steps 3 and 4 below.
 
 On `INVALID_CLAIM_STATE`:
 

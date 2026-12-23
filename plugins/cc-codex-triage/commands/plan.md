@@ -21,12 +21,11 @@ optional comments remain, or the round cap is reached.
    append the plan text or repo path. On resume, send only what changed and ask
    Codex to re-check its previous objections before finding new ones.
 
-3. Dispatch:
+3. Dispatch. Append `--topic <text>`, `--model <m>` and `--effort <e>` to the `dispatch.sh` line only when supplied.
 
    ```bash
    [[ -n "$ONESHOT" ]] || "${CLAUDE_PLUGIN_ROOT}/scripts/review-state.sh" advisory-check "$THREAD" || exit $?
-   "${CLAUDE_PLUGIN_ROOT}/scripts/dispatch.sh" "$THREAD" ${ONESHOT:+--oneshot} ${BACKGROUND:+--background} \
-     ${TOPIC:+--topic "$TOPIC"} ${MODEL:+--model "$MODEL"} ${EFFORT:+--effort "$EFFORT"} <<< "$PROMPT"
+   "${CLAUDE_PLUGIN_ROOT}/scripts/dispatch.sh" "$THREAD" ${ONESHOT:+--oneshot} ${BACKGROUND:+--background} <<< "$PROMPT"
    ```
 
 4. Show findings and the exact verdict; link the log for persistent calls. Validate objections before revising the plan. If a

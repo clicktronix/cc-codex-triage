@@ -4,6 +4,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shutil
 import subprocess
 import tempfile
 import tarfile
@@ -25,6 +26,15 @@ print(json.dumps({'type':'thread.started','thread_id':'11111111-1111-4111-8111-1
 print(json.dumps({'type':'turn.completed','usage':{'input_tokens':12,'output_tokens':3}}))
 '''
 
+# The Bash tool runs the user's shell, which on macOS is zsh.
+SHELLS = [argv for argv in (['bash', '-c'], ['zsh', '-f', '-c']) if shutil.which(argv[0])]
+
+
+def recipe(document, extra=''):
+    """The first bash block of a command, with `extra` appended to its dispatch as the text says."""
+    text = (SCRIPTS.parent/document).read_text().split('```bash\n', 1)[1].split('```', 1)[0]
+    return text.replace(' <<<', f' {extra} <<<') if extra else text
+
 
 class ProductIntegrity(unittest.TestCase):
     def setUp(self):
@@ -38,7 +48,8 @@ class ProductIntegrity(unittest.TestCase):
         (binary / 'codex').write_text(FAKE)
         (binary / 'codex').chmod(0o755)
         self.env = dict(os.environ, PATH=str(binary)+':'+os.environ['PATH'],
-                        CLAUDE_PROJECT_DIR=str(self.repo), CALLS=str(self.root/'calls'))
+                        CLAUDE_PROJECT_DIR=str(self.repo), CALLS=str(self.root/'calls'),
+                        TMPDIR=str(self.root))
         for args in [('init','-q','-b','main'), ('config','user.name','test'),
                      ('config','user.email','test@example.invalid')]:
             self.git(*args)
@@ -270,12 +281,9 @@ while not pathlib.Path(os.environ['RELEASE']).exists(): time.sleep(.05)""")
         name = 'plan-legacy'
         self.env.update(CLAUDE_PLUGIN_ROOT=str(SCRIPTS.parent), THREAD=name, ONESHOT='',
                         PROMPT='Review the design', REPLY_TEXT='Here is the clarification')
-        def recipe(command):
-            doc = (SCRIPTS.parent/'commands'/f'{command}.md').read_text()
-            return doc.split('\x60\x60\x60bash\n', 1)[1].split('\x60\x60\x60', 1)[0]
-        self.assertEqual(self.run_cmd(['bash','-c',recipe('plan')]).returncode, 0)
+        self.assertEqual(self.run_cmd(['bash','-c',recipe('commands/plan.md')]).returncode, 0)
         self.assertEqual(self.run_cmd([SCRIPTS/'thread-index.sh','--resolve',name]).stdout.strip(), name)
-        self.assertEqual(self.run_cmd(['bash','-c',recipe('reply')]).returncode, 0)
+        self.assertEqual(self.run_cmd(['bash','-c',recipe('commands/reply.md')]).returncode, 0)
         self.assertEqual((self.sd/'review.rounds').read_text().strip(), '1')
         self.assertEqual((self.sd/(name+'.rounds')).read_text().strip(), '2')
         os.utime(self.sd/(name+'.id'), (946684800, 946684800))
@@ -370,7 +378,6 @@ while not pathlib.Path(os.environ['RELEASE']).exists(): time.sleep(.05)""")
 
     def test_unusable_python_fails_before_dispatch_or_state_changes(self):
         self.approve()
-        self.env['TMPDIR'] = str(self.root)
         before = {p.name: p.read_bytes() for p in self.sd.iterdir()}
         (self.root/'calls').unlink()
         interpreter = self.root/'bin/python3'
@@ -478,16 +485,12 @@ while not pathlib.Path(os.environ['RELEASE']).exists(): time.sleep(.05)""")
         self.assertEqual({p.name: p.read_bytes() for p in self.sd.iterdir()}, before)
 
 
-    def research_recipe(self):
-        command=(SCRIPTS.parent/'commands/research.md').read_text()
-        return command.split('```bash\n',1)[1].split('```',1)[0]
-
     def test_research_recipe_preserves_search_read_only_and_conversation(self):
         self.git('checkout','-qb','feature/research')
         self.env.update(CLAUDE_PLUGIN_ROOT=str(SCRIPTS.parent),PROMPT='Compare recovery approaches.',
                         VERDICT='Recommendation with sources; no review verdict.')
         for resumed in [False,True]:
-            p=self.run_cmd(['bash','-c',self.research_recipe()])
+            p=self.run_cmd(['bash','-c',recipe('commands/research.md')])
             self.assertEqual(p.returncode,0,p.stderr)
             args=json.loads((self.root/'calls').read_text())
             self.assertIn('web_search="live"',args)
@@ -503,32 +506,55 @@ while not pathlib.Path(os.environ['RELEASE']).exists(): time.sleep(.05)""")
         self.assertFalse((self.sd/(thread+'.approved')).exists())
         self.assertEqual(self.git('status','--porcelain').stdout,'')
 
-    def test_research_recipe_forwards_model_and_effort_only_when_supplied(self):
+    def test_every_dispatch_recipe_runs_in_the_users_shell(self):
         # The published recipe is the producer; the fake CLI's recorded argv is the checker.
-        # `${MODEL:+...}` must expand to nothing when unset and to the driver flags when set,
-        # on the initial call and on resume alike.
         self.git('checkout','-qb','feature/controls')
-        self.env.update(CLAUDE_PLUGIN_ROOT=str(SCRIPTS.parent),PROMPT='Compare approaches.',
-                        VERDICT='Recommendation.')
-        p=self.run_cmd(['bash','-c',self.research_recipe()])
-        self.assertEqual(p.returncode,0,p.stderr)
-        args=json.loads((self.root/'calls').read_text())
-        self.assertNotIn('-m',args)
-        self.assertFalse(any(a.startswith('model_reasoning_effort=') for a in args))
-        self.env.update(MODEL='test-model',EFFORT='high')
-        p=self.run_cmd(['bash','-c',self.research_recipe()])
-        self.assertEqual(p.returncode,0,p.stderr)
-        args=json.loads((self.root/'calls').read_text())
-        self.assertEqual(args[args.index('-m')+1],'test-model')
-        self.assertEqual(args[args.index('-c',args.index('-m'))+1],'model_reasoning_effort=high')
-        self.assertIn('resume',args)
-        self.assertLess(args.index('-m'),args.index('resume'))
+        self.env.update(CLAUDE_PLUGIN_ROOT=str(SCRIPTS.parent), ONESHOT='', BACKGROUND='',
+                        **dict.fromkeys(('PROMPT','QUESTION','OPENING','REPLY_TEXT'),'Compare approaches.'))
+        for shell in SHELLS:
+            for command in ('ask','plan','review','research','debate','thread','reply'):
+                with self.subTest(shell=shell[0], command=command):
+                    self.env['THREAD'] = 'controls' if command == 'reply' else f'{command}-{shell[0]}'
+                    if command == 'reply':
+                        self.run_cmd(['bash',SCRIPTS/'codex-thread.sh','controls'],'open')
+                    p=self.run_cmd([*shell,recipe(f'commands/{command}.md')])
+                    self.assertEqual(p.returncode,0,p.stderr)
+                    args=json.loads((self.root/'calls').read_text())
+                    self.assertNotIn('-m',args)
+                    self.assertFalse(any(a.startswith('model_reasoning_effort=') for a in args))
+                    p=self.run_cmd([*shell,recipe(f'commands/{command}.md','--model test-model --effort high')])
+                    self.assertEqual(p.returncode,0,p.stderr)
+                    args=json.loads((self.root/'calls').read_text())
+                    self.assertEqual(args[args.index('-m')+1],'test-model')
+                    self.assertIn('model_reasoning_effort=high',args)
+                    self.assertLess(args.index('-m'),args.index('resume'))
+                    self.run_cmd(['bash',SCRIPTS/'codex-thread.sh','controls','--reset-only'])
+
+    def test_required_review_recipes_run_in_the_users_shell(self):
+        steps=(SCRIPTS.parent/'skills/codex-triage/references/required-review.md').read_text().split('## Outcomes')[0]
+        begin,dispatch,abort,record=[b.split('```',1)[0] for b in steps.split('```bash\n')[1:]]
+        for shell in SHELLS:
+            with self.subTest(shell=shell[0]):
+                self.env.update(CLAUDE_PLUGIN_ROOT=str(SCRIPTS.parent),THREAD=f'review-{shell[0]}',BASE=self.base,
+                                SPEC_PATH='spec.md',PROMPT='Review the full candidate.')
+                def claim():
+                    p=self.run_cmd([*shell,begin.rstrip()+' --cap 3'])
+                    self.assertEqual(p.returncode,0,p.stderr)
+                    self.assertIn('attempt=1/3',p.stdout)
+                    self.env['CLAIM_TOKEN']=re.search(r'claim=([a-f0-9]+)',p.stdout)[1]
+                claim()
+                p=self.run_cmd([*shell,abort]); self.assertIn('ABORTED',p.stderr)
+                claim()
+                p=self.run_cmd([*shell,dispatch]); self.assertEqual(p.returncode,0,p.stderr)
+                p=self.run_cmd([*shell,record]); self.assertEqual(p.returncode,0,p.stderr)
+                self.assertIn('CC_CODEX_REQUIRED_REVIEW APPROVE',p.stdout)
+                self.gate('reset',self.env['THREAD'])
 
     def test_research_recipe_leaves_required_thread_approval_untouched(self):
         self.approve()
         prior=(self.root/'calls').read_bytes()
         self.env.update(CLAUDE_PLUGIN_ROOT=str(SCRIPTS.parent),THREAD='review',PROMPT='Research a question.')
-        p=self.run_cmd(['bash','-c',self.research_recipe()])
+        p=self.run_cmd(['bash','-c',recipe('commands/research.md')])
         self.assertNotEqual(p.returncode,0)
         self.assertEqual((self.root/'calls').read_bytes(),prior)
         self.assertEqual(self.gate('check','review').returncode,0)
@@ -539,7 +565,7 @@ while not pathlib.Path(os.environ['RELEASE']).exists(): time.sleep(.05)""")
                         CLAUDE_PLUGIN_ROOT=str(SCRIPTS.parent),PROMPT='Research an unrelated general question.',
                         VERDICT='Evidence and limitations.')
         for resumed in [False,True]:
-            p=self.run_cmd(['bash','-c',self.research_recipe()])
+            p=self.run_cmd(['bash','-c',recipe('commands/research.md')])
             self.assertEqual(p.returncode,0,p.stderr)
             args=json.loads((self.root/'calls').read_text())
             self.assertIn('--skip-git-repo-check',args)
@@ -567,9 +593,8 @@ while not pathlib.Path(os.environ['RELEASE']).exists(): time.sleep(.05)""")
     def test_debate_recipe_runs_outside_git(self):
         context=self.root/'general-debate';context.mkdir()
         self.env.update(CLAUDE_PROJECT_DIR=str(context),XDG_STATE_HOME=str(self.root/'state'),
-                        CLAUDE_PLUGIN_ROOT=str(SCRIPTS.parent),THREAD='debate-topic',TOPIC='Two options',OPENING='Compare these positions.')
-        recipe=(SCRIPTS.parent/'commands/debate.md').read_text().split('```bash\n',1)[1].split('```',1)[0]
-        p=self.run_cmd(['bash','-c',recipe]);self.assertEqual(p.returncode,0,p.stderr)
+                        CLAUDE_PLUGIN_ROOT=str(SCRIPTS.parent),THREAD='debate-topic',OPENING='Compare these positions.')
+        p=self.run_cmd(['bash','-c',recipe('commands/debate.md',"--topic 'Two options'")]);self.assertEqual(p.returncode,0,p.stderr)
         args=json.loads((self.root/'calls').read_text())
         index = self.run_cmd([SCRIPTS/'thread-index.sh', '--tsv'])
         self.assertIn('debate-topic\tTwo options\t1\t', index.stdout)
