@@ -137,12 +137,11 @@ STRICT=false
 THREAD=""
 MODEL=""
 EFFORT=""
-SCHEMA=""
 TOPIC=""
 # Args a --detach launcher forwards to its re-exec'd child: everything except
 # --detach itself (the child is an ordinary foreground invocation).
 # Walked as option/value pairs, not filtered value-blind: a plain filter also
-# ate a --topic (or --model, --effort, --schema) VALUE that happened to equal
+# ate a --topic (or --model, --effort) VALUE that happened to equal
 # "--detach", leaving the child a dangling flag.
 CHILD_ARGS=()
 _skip_next=false
@@ -150,7 +149,7 @@ for _a in "$@"; do
   if $_skip_next; then CHILD_ARGS+=("$_a"); _skip_next=false; continue; fi
   case "$_a" in
     --detach) ;;
-    --model|--effort|--schema|--topic) CHILD_ARGS+=("$_a"); _skip_next=true ;;
+    --model|--effort|--topic) CHILD_ARGS+=("$_a"); _skip_next=true ;;
     *) CHILD_ARGS+=("$_a") ;;
   esac
 done
@@ -171,7 +170,6 @@ while (( $# )); do
     --require-existing) REQUIRE_EXISTING=true; shift ;;
     --model)  [[ $# -ge 2 ]] || { echo "--model needs a value" >&2; exit 1; }; MODEL="$2"; shift 2 ;;
     --effort) [[ $# -ge 2 ]] || { echo "--effort needs a value" >&2; exit 1; }; EFFORT="$2"; shift 2 ;;
-    --schema) [[ $# -ge 2 ]] || { echo "--schema needs a value" >&2; exit 1; }; SCHEMA="$2"; shift 2 ;;
     --topic)  [[ $# -ge 2 ]] || { echo "--topic needs a value" >&2; exit 1; }; TOPIC="$2"; shift 2 ;;
     -h|--help)
       sed -n '2,/^$/p' "$0" | sed 's/^# \{0,1\}//'
@@ -213,21 +211,12 @@ if $FORCE_NEW && $REQUIRE_EXISTING; then
   exit 1
 fi
 if $RESET_ONLY && { $FORCE_NEW || $ONESHOT || $REQUIRE_EXISTING || $DETACH || $READ_ONLY || $LIVE_SEARCH || $STRICT \
-    || [ -n "$MODEL$EFFORT$SCHEMA$TOPIC$DETACH_READY_FILE" ]; }; then
+    || [ -n "$MODEL$EFFORT$TOPIC$DETACH_READY_FILE" ]; }; then
   echo "--reset-only accepts only a persistent thread name" >&2
   exit 1
 fi
-if [[ -n "$EFFORT" ]]; then
-  case "$EFFORT" in none|minimal|low|medium|high|xhigh) ;; *)
-    echo "--effort must be none|minimal|low|medium|high|xhigh" >&2; exit 1 ;;
-  esac
-fi
-# Resolve a relative --schema against the caller's cwd NOW — the anchoring
-# `cd "$ROOT"` below changes cwd, and this same $SCHEMA string is forwarded
-# to `codex exec --output-schema` after that cd, so a relative path must be
-# made absolute before either the existence check or the forward.
-[[ -n "$SCHEMA" && "$SCHEMA" != /* ]] && SCHEMA="$PWD/$SCHEMA"
-[[ -z "$SCHEMA" || -f "$SCHEMA" ]] || { echo "--schema file not found: $SCHEMA" >&2; exit 1; }
+# Only the shape: Codex knows its levels, and the value lands inside a `-c` override.
+[[ -z "$EFFORT" || "$EFFORT" =~ ^[a-z]+$ ]] || { echo "--effort must be one lowercase word" >&2; exit 1; }
 
 if ! $RESET_ONLY && ! command -v codex >/dev/null 2>&1; then
   echo "codex CLI not found on PATH. Install: npm install -g @openai/codex" >&2
@@ -634,7 +623,7 @@ fail_with_diag() {
   local code="$1"; shift
   tail -c 65536 "$JSONL_FILE" > "$DIAG_FILE" 2>/dev/null || true
   # the header form puts the detail on the next line
-  grep -m1 -A1 '^Error' "$JSONL_FILE" >&2 2>/dev/null || true
+  grep -m1 -A1 '^Error' "$JSONL_FILE" 2>/dev/null | bash "$SELF_DIR/redact.sh" >&2 || true
   printf '%s\n' "$@" >&2
   echo "Diagnostics saved to: $DIAG_FILE" >&2
   exit "$code"
@@ -661,9 +650,7 @@ record_round_profile() {  # after a completed round: keep the profile and the pe
 
 # Explicit model/effort/--read-only apply to the dispatch that passes them. An omitted
 # model/effort reuses the thread profile above, else Codex configuration. The sandbox is
-# resolved once the saved session is known (see "resolve thread"). Schema is also per-message.
-SCHEMA_ARGS=()
-[[ -n "$SCHEMA" ]] && SCHEMA_ARGS+=( --output-schema "$SCHEMA" )
+# resolved once the saved session is known (see "resolve thread").
 
 # ── read prompt from stdin ────────────────────────────────────────────────
 if $RESET_ONLY; then
@@ -809,7 +796,8 @@ if $FORCE_NEW || $RESET_ONLY; then
         "$STATE_DIR/${THREAD}.topic" "$STATE_DIR/${THREAD}.last-abort" \
         "$PROFILE_FILE" "$STATE_DIR/${THREAD}.usage.jsonl" "$STATE_DIR/${THREAD}.last-usage.json"
   if $RESET_ONLY; then
-    echo "RESET thread $THREAD"
+    if [[ -n "$ARCHIVE" ]]; then echo "RESET thread $THREAD"
+    else echo "no saved state for $THREAD; nothing was reset"; fi
     exit 0
   fi
 fi
@@ -904,7 +892,7 @@ if $ONESHOT; then
   # codex exec resume cannot continue an --ephemeral session — that is the point.
   CWD_FOR_CODEX="$ROOT"
   if ! run_codex codex exec --json --ephemeral -C "$CWD_FOR_CODEX" ${SANDBOX_ARGS[@]+"${SANDBOX_ARGS[@]}"} \
-        ${GIT_ARGS[@]+"${GIT_ARGS[@]}"} ${OVERRIDES[@]+"${OVERRIDES[@]}"} ${SCHEMA_ARGS[@]+"${SCHEMA_ARGS[@]}"} \
+        ${GIT_ARGS[@]+"${GIT_ARGS[@]}"} ${OVERRIDES[@]+"${OVERRIDES[@]}"} \
         -o "$OUT_FILE" - <<< "$PROMPT" > "$JSONL_FILE" 2>&1; then
     fail_with_diag 3 "codex exec FAILED (oneshot)."
   fi
@@ -916,12 +904,11 @@ elif [[ -n "$SID" ]]; then
   # Parent exec flags apply to resume too; explicit per-call controls win.
   if ! run_codex codex exec --json -C "$ROOT" ${SANDBOX_ARGS[@]+"${SANDBOX_ARGS[@]}"} \
         ${GIT_ARGS[@]+"${GIT_ARGS[@]}"} ${OVERRIDES[@]+"${OVERRIDES[@]}"} resume "$SID" \
-        ${SCHEMA_ARGS[@]+"${SCHEMA_ARGS[@]}"} \
         -o "$OUT_FILE" - <<< "$PROMPT" > "$JSONL_FILE" 2>&1; then
     fail_with_diag 4 \
       "codex exec resume FAILED for thread '$THREAD' (session=$SID)." \
       "Possible causes: session expired/deleted, codex CLI upgrade broke wire format, or model unavailable." \
-      "The saved UUID has NOT been cleared. If recovery needs a fresh session, run /thread-new $THREAD (loses memory; the archive is kept)."
+      "The saved UUID has NOT been cleared. If recovery needs a fresh session, run /thread-new $THREAD (loses memory; the archive is kept). A required review first follows Recovery in required-review.md."
   fi
   python3 "$SELF_DIR/codex-events.py" "$JSONL_FILE" \
     "$STATE_DIR/$THREAD.last-usage.json" "$MODEL" "$EFFORT" >/dev/null
@@ -933,7 +920,7 @@ else
   # Pin cwd via -C so initial dispatch isn't sensitive to who launches the script.
   CWD_FOR_CODEX="$ROOT"
   if ! run_codex codex exec --json -C "$CWD_FOR_CODEX" ${SANDBOX_ARGS[@]+"${SANDBOX_ARGS[@]}"} \
-        ${GIT_ARGS[@]+"${GIT_ARGS[@]}"} ${OVERRIDES[@]+"${OVERRIDES[@]}"} ${SCHEMA_ARGS[@]+"${SCHEMA_ARGS[@]}"} \
+        ${GIT_ARGS[@]+"${GIT_ARGS[@]}"} ${OVERRIDES[@]+"${OVERRIDES[@]}"} \
         -o "$OUT_FILE" - <<< "$PROMPT" > "$JSONL_FILE" 2>&1; then
     fail_with_diag 3 "codex exec FAILED (initial)."
   fi

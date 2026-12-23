@@ -13,6 +13,7 @@ VERDICT="${DRIVER%codex-thread.sh}verdict.sh"
 T="$(mktemp -d "${TMPDIR:-/tmp}/cc-driver-test.XXXXXX")"
 trap 'rm -rf "$T"' EXIT
 export XDG_STATE_HOME="$T/user-state"
+mkdir -p "$T/tmp"; export TMPDIR="$T/tmp"
 
 # ── stub codex ──────────────────────────────────────────────────────────────
 mkdir -p "$T/bin"
@@ -150,6 +151,8 @@ FAKE_CODEX_CALLS="$T/reset-only.calls" run t1 --reset-only
     && ! -e "$T/reset-only.calls" ]] \
   && ok "reset-only clears sidecars under the lease without a Codex call" \
   || bad "reset-only was incomplete or dispatched (rc=$RC out=$OUT)"
+run t1-typo --reset-only
+[[ "$RC" -eq 0 && "$OUT" == "no saved state for t1-typo; nothing was reset" ]] && ok "a name with no state is not reported as reset" || bad "reset of nothing rc=$RC out=$OUT"
 run t1 >/dev/null 2>&1
 
 echo "== corrupted .rounds does not kill the script after a paid dispatch =="
@@ -302,18 +305,9 @@ A="$(sb_argv sb-old)"
 sb_argv sb-ask --new >/dev/null; A="$(sb_argv sb-ask)"
 ! has_s "$A" && ok "--new records the new thread's own mode" || bad "--new argv: $A"
 
-echo "== invalid --effort rejected (exit 1) =="
-run t7 --effort turbo; [[ "$RC" -eq 1 ]] && ok "bad effort -> exit 1" || bad "bad effort rc=$RC"
-
-echo "== --schema missing file rejected (exit 1) =="
-run t8 --schema "$T/nope.json"; [[ "$RC" -eq 1 ]] && ok "missing schema -> exit 1" || bad "missing schema rc=$RC"
-
-echo "== --schema forwarded as --output-schema =="
-echo '{}' > "$T/s.json"; rm -rf "$SD"
-run t9 --schema "$T/s.json"
-argv="$(tr '\0' '\n' < "$T/argv")"
-grep -qx -- '--output-schema' <<<"$argv" && ok "--schema -> --output-schema" || bad "--schema not forwarded"
-[[ "$(next_after "$argv" '--output-schema')" == "$T/s.json" ]] && ok "schema path immediately follows --output-schema (initial)" || bad "schema path not adjacent to --output-schema (initial)"
+echo "== Codex, not the driver, knows the effort levels =="
+run t7 --effort max; [[ "$RC" -eq 0 ]] && ok "a level the driver has never heard of is forwarded" || bad "effort max rc=$RC"
+run t7 --effort 'high"'; [[ "$RC" -eq 1 ]] && ok "a value that is not a word -> exit 1" || bad "bad effort rc=$RC"
 
 echo "== explicit model/effort/sandbox controls apply on resume =="
 rm -rf "$SD"; run t10                       # initial creates .id
@@ -325,12 +319,6 @@ FAKE_CODEX_ARGV="$T/argv2b" run t10 --effort high
 argv2b="$(tr '\0' '\n' < "$T/argv2b")"
 grep -qx 'model_reasoning_effort=high' <<<"$argv2b" && ok "effort forwarded on resume" || bad "effort missing on resume"
 grep -qi 'ignored on resume' "$T/err" && bad "effort incorrectly ignored" || ok "effort override honored"
-echo '{}' > "$T/s.json"
-FAKE_CODEX_ARGV="$T/argv3" run t10 --schema "$T/s.json"
-argv3="$(tr '\0' '\n' < "$T/argv3")"
-grep -qx -- '--output-schema' <<<"$argv3" && ok "--schema forwarded on resume" || bad "schema dropped on resume"
-[[ "$(next_after "$argv3" '--output-schema')" == "$T/s.json" ]] && ok "schema path immediately follows --output-schema (resume)" || bad "schema path not adjacent to --output-schema (resume)"
-grep -qi 'ignored on resume' "$T/err" && bad "schema wrongly warned as ignored" || ok "no false resume WARN for schema"
 unset FAKE_CODEX_ARGV
 
 echo "== persistent dispatch from a standalone directory =="
@@ -392,9 +380,12 @@ FAKE_CODEX_EXEC_CONFIG_HEADER=1 FAKE_CODEX_EXEC_CONFIG_ERR="$REPO/.codex/config.
 FAKE_CODEX_EXEC_CONFIG_PLAIN=1 FAKE_CODEX_EXEC_CONFIG_ERR="config defines permission profiles but no default_permissions" run cfg4
 [[ "$RC" -eq 3 && "$(cat "$T/err")" == *"Error: config defines permission profiles"* ]] \
   && ok "a plain 'Error:' config message is printed" || bad "plain config error not printed (rc=$RC err=$(cat "$T/err"))"
+FAKE_CODEX_EXEC_CONFIG_PLAIN=1 FAKE_CODEX_EXEC_CONFIG_ERR="Incorrect API key provided: sk-proj-abcdefghijklmnop" run cfg5
+[[ "$RC" -eq 3 && "$(cat "$T/err")" == *"Incorrect API key provided: sk-proj…[redacted]"* ]] \
+  && ok "a key in that line is masked" || bad "unmasked error line (rc=$RC err=$(cat "$T/err"))"
 FAKE_CODEX_EXIT=1 FAKE_CODEX_CONFIG_ERR="$CFG_DETAIL" run cfg2
 [[ "$RC" -eq 3 && "$(cat "$T/err")" != *"Error loading configuration"* ]] \
-  && ok "an exec failure is not blamed on a config that only `login status` rejects" || bad "generic failure misattributed (rc=$RC)"
+  && ok "an exec failure is not blamed on a config that only login status rejects" || bad "generic failure misattributed (rc=$RC)"
 
 echo "== success removes the previous last-error diag =="
 FAKE_CODEX_EXIT=7 run a7
@@ -1627,8 +1618,7 @@ grep -qx 'sandbox=read-only' "$SD/race.profile" \
   && ok "the raced resume does not write the stale sandbox back" || bad "profile after race: $(cat "$SD/race.profile")"
 
 echo "== --oneshot skips the advisory guard and leaves a reserved thread untouched =="
-# Each command is driven through the script its own dispatch line names (ask and thread call the
-# driver, plan and review dispatch.sh), against a pending claim that dispatch.sh's preflight would refuse.
+# Against a pending claim that dispatch.sh's preflight would refuse.
 ROOT_PLUGIN="${DRIVER%/scripts/codex-thread.sh}"
 for cmd in ask plan review thread; do
   recipe="$(awk '/^```bash|^   ```bash/{body=1;next} body && /```/{exit} body' "$ROOT_PLUGIN/commands/$cmd.md")"

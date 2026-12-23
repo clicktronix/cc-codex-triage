@@ -55,7 +55,7 @@ for a in "$@"; do
     --background) BACKGROUND=true; WAIT="${CC_DETACH_WATCH_TIMEOUT:-2700}"; continue ;;   # ours: the driver never sees it
     --oneshot) ONESHOT=true ;;
     --detach)  ;;                                  # we add it ourselves
-    --model|--effort|--schema|--topic) skip_next=true ;;
+    --model|--effort|--topic) skip_next=true ;;
     -*)        ;;
     *)         [ -n "$THREAD" ] || THREAD="$a" ;;
   esac
