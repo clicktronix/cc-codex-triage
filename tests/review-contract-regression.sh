@@ -427,7 +427,7 @@ BOUT="$("$STATE" begin close --base "$CLB" --spec docs/spec.md 2>&1)"; BRC=$?
 closing
 [[ "$BRC" -eq 0 && "$BOUT" == *"attempt=1/1 closing_of=$REVIEWED"* ]] && ok "the closing round claims without a renewal" || bad "closing rc=$BRC $BOUT"
 HOUT="$("$STATE" header close)"
-[[ "$HOUT" == *"CLOSING_ROUND"* && "$HOUT" == *"$REVIEWED..$(git rev-parse HEAD)"* ]] && ok "its header limits the round to the last fixes" || bad "closing header: $HOUT"
+[[ "$HOUT" == *"CLOSING_ROUND"* && "$HOUT" == *"$REVIEWED..$(git rev-parse HEAD)"* && "$HOUT" != *[Bb]locking* ]] && ok "its header limits the round to the last fixes and leaves what blocks to the lens" || bad "closing header: $HOUT"
 "$STATE" abort close timeout "$CLAIM" >/dev/null 2>&1
 closing
 [[ "$BRC" -eq 0 ]] && ok "a technical failure does not use it up" || bad "closing after abort rc=$BRC $BOUT"
@@ -950,6 +950,35 @@ append_reply completed-abort APPROVE
   && ok "a completed dispatch cannot use abort to recover its consumed cap" \
   || bad "completed round was refunded (rc=$COMPLETED_ABORT_RC loop=$(cat "$SD/completed-abort.review-loop" 2>/dev/null) err=$(cat "$T/err"))"
 "$STATE" reset completed-abort >/dev/null 2>&1
+
+echo "== a record without a reply keeps the claim =="
+begin no-reply 1
+NOUT="$("$STATE" record no-reply "$CLAIM" 2>&1)"; NRC=$?
+[[ "$NRC" -eq 10 && "$NOUT" == NO_REPLY* && "$NOUT" == *abort* && "$(field "$SD/no-reply.review-state" status)" == PENDING ]] \
+  && ok "record refuses a claim no dispatch answered and points at abort" || bad "record without a reply rc=$NRC out=$NOUT"
+"$STATE" abort no-reply dispatch-failure "$CLAIM" >/dev/null 2>&1
+[[ "$(field "$SD/no-reply.review-loop" attempts)" == 0 ]] && ok "and abort still returns the attempt" || bad "attempts after abort: $(field "$SD/no-reply.review-loop" attempts)"
+"$STATE" reset no-reply >/dev/null 2>&1
+
+echo "== the message names the cause =="
+begin two-verdicts 2
+FAKE_REVIEW_BODY=$'earlier I answered\nREQUEST_CHANGES' append_reply two-verdicts APPROVE
+NOUT="$("$STATE" record two-verdicts "$CLAIM" 2>&1)"; NRC=$?
+[[ "$NRC" -eq 10 && "$NOUT" == *NO_DECISION* && "$NOUT" == *"exactly one bare verdict line"* ]] \
+  && ok "NO_DECISION says what the reply must hold" || bad "two verdict lines rc=$NRC out=$NOUT"
+sed -i.bak 's/^cap=.*/cap=x/' "$SD/two-verdicts.review-loop"
+BOUT="$("$STATE" begin two-verdicts --base "$BASE0" --spec docs/spec.md --cap 2 2>&1)"; BRC=$?
+[[ "$BRC" -eq 1 && "$BOUT" == *INVALID_CLAIM_STATE* && "$BOUT" == *Recovery* ]] \
+  && ok "a damaged loop file points at Recovery, not at the arguments" || bad "damaged loop rc=$BRC out=$BOUT"
+"$STATE" reset two-verdicts >/dev/null 2>&1
+ROUT="$("$STATE" renew two-verdicts --by owner 2>&1)"; RRC=$?
+[[ "$RRC" -eq 10 && "$ROUT" == *RENEW_REFUSED*"used up"* ]] && ok "a refused renewal says when one is accepted" || bad "renew without a loop rc=$RRC out=$ROUT"
+begin unsaved 2
+append_reply unsaved REQUEST_CHANGES
+mkdir -p "$T/nomv"; printf '#!/bin/sh\nexit 1\n' > "$T/nomv/mv"; chmod +x "$T/nomv/mv"
+NOUT="$(PATH="$T/nomv:$PATH" "$STATE" record unsaved "$CLAIM" 2>&1)"; NRC=$?
+[[ "$NRC" -ne 0 && "$NOUT" == *"cannot save review state"* ]] && ok "a failed state write says so" || bad "failed write rc=$NRC out=$NOUT"
+"$STATE" reset unsaved >/dev/null 2>&1
 
 echo "== exact clean candidate approval =="
 approve exact

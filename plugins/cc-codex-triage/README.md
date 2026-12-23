@@ -90,20 +90,21 @@ them is a breaking change.
   `CONTRACT_EXISTS`.
 - `check <thread>`: prints the approval marker when an approval covers the current clean
   HEAD/tree.
-- `renew <thread> --by <who> [--rounds N]`: after `CAP_REACHED`, starts a new set of rounds on
-  the same thread; `<who>` names the person who authorized it. `N` (1 up to the pinned cap) is
-  the number of rounds authorized; without it the set is the whole cap. The first renewal of a
-  thread accepts any `<who>`; later ones answer `RENEW_REFUSED` (exit 10) unless `<who>` is
-  `owner` or starts with `owner:`.
+- `renew <thread> --by <who> [--rounds N]`: starts a new set of rounds on the same thread once the
+  current set is used up, unless a round is pending or the approval still covers the candidate.
+  `<who>` names the person who authorized it. `N` (1 up to the pinned cap) is the number of rounds
+  authorized; without it the set is the whole cap. The first renewal of a thread accepts any
+  `<who>`; later ones answer `RENEW_REFUSED` (exit 10) unless `<who>` is `owner` or starts with
+  `owner:`.
 - `mode <thread>`: prints `required` or `advisory`; reads only.
 
 | Exit | Meaning |
 |---|---|
 | 0 | Success |
-| 1 | Usage or argument error; the usage line is printed |
+| 1 | Argument error, or review state that is damaged (`INVALID_CLAIM_STATE`) or was not saved; the reason is on stderr, the usage line only for a malformed command |
 | 2 | Python unavailable to resolve state outside Git (`mode`) |
-| 7 | Unsafe or unreadable state, lock busy, no Git repository, Python unavailable in `record` |
-| 10 | Refusal named on stderr (`CAP_REACHED`, `CONTRACT_EXISTS`, `NO_APPROVAL`, `RENEW_REFUSED`, `REQUIRED_THREAD_RESERVED`, …) |
+| 7 | Unsafe or unreadable state, a claim record that was not saved, lock busy, no Git repository, Python unavailable in `record` |
+| 10 | Outcome named on stderr: a refusal (`CAP_REACHED`, `CONTRACT_EXISTS`, `NO_APPROVAL`, `NO_REPLY`, `RENEW_REFUSED`, `REQUIRED_THREAD_RESERVED`, …), a recorded round without approval (`REQUEST_CHANGES`, `NO_FINDINGS`, `NO_DECISION`, `CAP_REACHED`), or `ABORTED`, which is how a successful `abort` ends |
 | 11 | `STALE`: the approval or claim no longer matches the clean candidate |
 | 13 | Candidate not clean, spec untracked or a symlink, no HEAD |
 | 14 | Prompt header or footer differs from the claim; nothing was dispatched |
