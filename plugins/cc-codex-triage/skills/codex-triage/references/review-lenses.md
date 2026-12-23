@@ -74,7 +74,8 @@ For every plan lens, add:
 ```text
 Name each new mechanism the plan builds that the repository or a dependency it already has
 provides, by file:line. Enumerate all instances of a discovered gap class in this round. A gap is blocking
-only when the plan cannot be executed as written or would break the agreed outcome;
+only when the plan cannot be executed as written, would break the agreed outcome, or builds such a
+duplicate, unless the repository says the copy is deliberate;
 safeguards beyond the spec's scope (extra hardening, production-scale concerns the
 spec does not claim) are COMMENT with their cost stated, not REQUEST_CHANGES.
 End with exactly one bare final verdict line: APPROVE, REQUEST_CHANGES, or COMMENT.

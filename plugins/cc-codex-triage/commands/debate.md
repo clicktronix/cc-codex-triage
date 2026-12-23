@@ -8,8 +8,7 @@ allowed-tools: Read, Bash(${CLAUDE_PLUGIN_ROOT}/scripts/review-state.sh *), Bash
 
 Use when competing positions deserve adversarial examination. Follow
 `${CLAUDE_PLUGIN_ROOT}/skills/codex-triage/SKILL.md` for ownership and recovery.
-The owner may initiate this within an authorized task and round limit without a new
-permission question. Repository context is optional.
+Repository context is optional.
 
 1. Parse `--rounds N` as a total dispatch ceiling (default 5, maximum 15), including
    any Codex synthesis call. It is not a target. Use `--thread` when supplied or
@@ -21,6 +20,7 @@ permission question. Repository context is optional.
    Include the question, constraints and sources unavailable in its context. Request
    relevant file/line or source citations, and changes of position tied to evidence.
    Both participants should use read-only tools; no implementation or issue creation.
+   Change your position only when named evidence changes the assessment.
 3. Keep debate separate from a required-review claim:
 
    ```bash
@@ -29,8 +29,8 @@ permission question. Repository context is optional.
      ${TOPIC:+--topic "$TOPIC"} ${MODEL:+--model "$MODEL"} ${EFFORT:+--effort "$EFFORT"} <<< "$OPENING"
    ```
 
-   Use the same route for rebuttals. Check claims, add evidence and reconsider your position
-   when warranted. Stop when a round adds no useful evidence or the question is settled.
+   Use the same route for rebuttals. Check claims and add evidence. Each round adds evidence or
+   sharpens the remaining disagreement; otherwise, or when the question is settled, stop.
 4. Synthesize agreement, remaining disagreement, what changed either position, and a
    recommendation. If another Codex synthesis call would exceed the ceiling, synthesize
    locally from the existing exchange. Never manufacture consensus or an approval marker.

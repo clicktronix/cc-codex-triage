@@ -4,14 +4,14 @@ Persistent Codex CLI conversations for Claude Code, scoped to a Git worktree or 
 
 ## Commands
 
-- `/ask`: informational question, read-only by default.
+- `/ask`: read-only informational question.
 - `/research`: one research pass using primary sources, live web search and optional repository evidence.
 - `/review`: advisory code review; `--once` for one pass.
 - `/review --required --base <ref> --spec <path>`: machine-checked approval
   for one exact clean candidate.
 - `/plan`: plan or architecture stress-test.
 - `/reply`: reply to an existing Codex thread.
-- `/debate`: visible, bounded design disagreement.
+- `/debate`: bounded design disagreement; the thread log keeps the full exchange.
 - `/thread`: arbitrary named conversation.
 - `/thread-list`, `/thread-new`, `/status`: inspect or reset local state.
 

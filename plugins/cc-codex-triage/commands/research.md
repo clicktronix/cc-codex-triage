@@ -48,8 +48,7 @@ APPROVE loop or delivery marker.
      ${MODEL:+--model "$MODEL"} ${EFFORT:+--effort "$EFFORT"} <<< "$PROMPT"
    ```
 
-   `--model` / `--effort` are forwarded only when supplied. Report requested controls and
-   observed usage. On a non-zero exit, act per the Exit codes table of the skill `codex-triage`.
+   `--model` / `--effort` are forwarded only when supplied. On a non-zero exit, act per the Exit codes table of the skill `codex-triage`.
 
 4. Check consequential claims and citations before relying on them. Present a concise
    synthesis with supporting links and remaining uncertainty; retain the full thread
