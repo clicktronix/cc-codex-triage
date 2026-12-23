@@ -383,7 +383,7 @@ while not pathlib.Path(os.environ['RELEASE']).exists(): time.sleep(.05)""")
         interpreter = self.root/'bin/python3'
         interpreter.write_text('#!/bin/sh\necho "broken interpreter" >&2\nexit 127\n')
         interpreter.chmod(0o755)
-        for flags in [(), ('--new',), ('--oneshot',), ('--detach',)]:
+        for flags in [(), ('--oneshot',), ('--detach',)]:
             with self.subTest(flags=flags):
                 p = self.dispatch(*flags)
                 self.assertEqual(p.returncode, 2, p.stderr)

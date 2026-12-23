@@ -6,14 +6,12 @@
 # thread via `codex exec resume <UUID>` with Codex-managed conversation history.
 #
 # Usage:
-#   codex-thread.sh <thread-name> [--new | --oneshot | --reset-only] [--require-existing] [--detach] [--read-only] [--search] [--strict]
+#   codex-thread.sh <thread-name> [--oneshot | --reset-only] [--require-existing] [--detach] [--read-only] [--search] [--strict]
 #       Reads prompt from stdin. Echoes the assistant's final message to stdout.
-#       --new               fresh persistent thread, discarding the existing one.
 #       --reset-only        atomically clear persistent thread state under the
 #                           dispatch lease, without starting a Codex call.
 #       --oneshot           throwaway: ignores thread state, runs an ephemeral
-#                           exec (no .id, no rollout, no audit log). Mutually
-#                           exclusive with --new.
+#                           exec (no .id, no rollout, no audit log).
 #       --require-existing  fail (exit 6) instead of creating a new thread when
 #                           none exists. Used by /reply.
 #       --topic <text>      one-line label for a NEW thread, ignored if the
@@ -34,13 +32,13 @@
 # Storage (under the current worktree Git directory, resolved by state-dir.sh):
 #   <thread>.id               UUID of the active session.
 #   <thread>.log              append-only audit log (rotated at ~1 MB to .log.1).
-#   <thread>.rounds           successful-dispatch counter (reset by --new).
+#   <thread>.rounds           successful-dispatch counter (cleared by --reset-only).
 #   <thread>.last-abort       written when a signal kills a dispatch before it
 #                             replies (usually a caller timeout). Cleared by the
 #                             next successful dispatch.
 #   <thread>.topic            one-line label of what the thread is about, set
 #                             by --topic on the dispatch that creates it and
-#                             never overwritten after (cleared by --new). Read
+#                             never overwritten after. Read
 #                             by thread-index.sh so an agent can pick an
 #                             existing thread instead of opening a new one.
 #   <thread>.last-error.jsonl raw Codex JSONL from the most recent failure
@@ -54,7 +52,6 @@
 #   <thread>.last-usage.json   requested controls and observed token usage (cost unknown).
 #   <thread>.usage.jsonl       the same record appended for every completed round.
 #   <thread>.profile           model, effort and the sandbox mode the thread was created with
-#                              (cleared by --new).
 #   <thread>.active           PID lease held while a dispatch is in flight.
 #   <thread>.stream           `pid=`/`path=` of the in-flight dispatch's Codex
 #                             JSONL stream, written with the lease and removed
@@ -126,7 +123,6 @@ DETACH_READY_FILE=""
 unset CC_CODEX_PROMPT_TMPFILE CC_CODEX_READY_FILE
 
 # ── args ──────────────────────────────────────────────────────────────────
-FORCE_NEW=false
 RESET_ONLY=false
 ONESHOT=false
 REQUIRE_EXISTING=false
@@ -155,7 +151,6 @@ for _a in "$@"; do
 done
 while (( $# )); do
   case "$1" in
-    --new) FORCE_NEW=true; shift ;;
     --oneshot) ONESHOT=true; shift ;;
     --reset-only) RESET_ONLY=true; shift ;;
     --detach) DETACH=true; shift ;;
@@ -186,15 +181,11 @@ while (( $# )); do
 done
 
 [[ -z "$THREAD" ]] && {
-  echo "usage: codex-thread.sh <thread-name> [--new | --oneshot | --reset-only] [--require-existing] [--detach] [--read-only] [--search] [--strict]" >&2
+  echo "usage: codex-thread.sh <thread-name> [--oneshot | --reset-only] [--require-existing] [--detach] [--read-only] [--search] [--strict]" >&2
   echo "exit codes: 0 ok, 1 usage, 2 required runtime unavailable, 3 exec failed, 4 resume failed, 5 tracked-file mutation (strict), 6 no existing thread, 7 invalid context/state, 9 --detach handshake timeout, 10 thread busy (lease or acquisition lock held by a live owner) — see --help" >&2
   exit 1
 }
 [[ "$THREAD" =~ ^[a-zA-Z0-9_.-]+$ ]] || { echo "thread name must be [a-zA-Z0-9_.-]+" >&2; exit 1; }
-if $FORCE_NEW && $ONESHOT; then
-  echo "--new and --oneshot are mutually exclusive (--new resets a persistent thread; --oneshot keeps none)." >&2
-  exit 1
-fi
 if $ONESHOT && $REQUIRE_EXISTING; then
   echo "--oneshot and --require-existing are mutually exclusive (oneshot keeps no thread to require)." >&2
   exit 1
@@ -203,14 +194,7 @@ if $DETACH && $ONESHOT; then
   echo "--detach and --oneshot are mutually exclusive (--detach hands off to a persistent re-exec; --oneshot keeps no thread state to hand off)." >&2
   exit 1
 fi
-if $FORCE_NEW && $REQUIRE_EXISTING; then
-  # Order matters: --new deletes the saved UUID before --require-existing is
-  # checked — allowing the combo would destroy the very thread it then refuses
-  # to use. Refuse up front instead.
-  echo "--new and --require-existing are mutually exclusive (--new would discard the thread --require-existing demands)." >&2
-  exit 1
-fi
-if $RESET_ONLY && { $FORCE_NEW || $ONESHOT || $REQUIRE_EXISTING || $DETACH || $READ_ONLY || $LIVE_SEARCH || $STRICT \
+if $RESET_ONLY && { $ONESHOT || $REQUIRE_EXISTING || $DETACH || $READ_ONLY || $LIVE_SEARCH || $STRICT \
     || [ -n "$MODEL$EFFORT$TOPIC$DETACH_READY_FILE" ]; }; then
   echo "--reset-only accepts only a persistent thread name" >&2
   exit 1
@@ -634,7 +618,7 @@ fail_with_diag() {
 # depend on wrapper syntax and could not preserve values containing spaces.
 # Model and effort belong to the thread. The first dispatch that names them records them and a
 # resume without them reuses them, so a follow-up round cannot silently run on another model; a
-# different explicit value is allowed and said out loud. --new starts a fresh profile.
+# different explicit value is allowed and said out loud.
 PROFILE_FILE="$STATE_DIR/${THREAD}.profile"
 record_round_profile() {  # after a completed round: keep the profile and the per-round usage
   $ONESHOT && return 0
@@ -663,7 +647,7 @@ fi
 # ── active lease ──────────────────────────────────────────────────────────
 # In-flight marker: while this file names a live PID, the thread is
 # mid-dispatch. Acquired BEFORE any
-# existing-thread mutation below (--new's sidecar reset, the invalid-ID
+# existing-thread mutation below (--reset-only's sidecar reset, the invalid-ID
 # discard): a busy thread must be refused with its state byte-for-byte
 # intact. cleanup() removes the lease on exit only while this PID owns it.
 #
@@ -745,12 +729,12 @@ fi
 
 # ── thread profile, read under the lease ─────────────────────────────────
 # The profile (model, effort, sandbox) belongs to the incarnation the lease protects. Read before
-# the lease, a concurrent --new --read-only could recreate the thread between this read and the
+# the lease, a concurrent reset and --read-only call could recreate the thread between this read and the
 # resume, and the stale `sandbox=configured` would resume the NEW session without -s read-only
 # (Codex then upgrades its persisted policy to the current config) and be written back.
 # Without a saved session it describes none: a call that ended without a session ID wrote it.
 P_SANDBOX=""
-if ! $ONESHOT && ! $RESET_ONLY && ! $FORCE_NEW && [[ -s "$ID_FILE" && -f "$PROFILE_FILE" && ! -L "$PROFILE_FILE" ]]; then
+if ! $ONESHOT && ! $RESET_ONLY && [[ -s "$ID_FILE" && -f "$PROFILE_FILE" && ! -L "$PROFILE_FILE" ]]; then
   P_MODEL="$(sed -n 's/^model=//p' "$PROFILE_FILE" | head -1)"
   P_EFFORT="$(sed -n 's/^effort=//p' "$PROFILE_FILE" | head -1)"
   P_SANDBOX="$(sed -n 's/^sandbox=//p' "$PROFILE_FILE" | head -1)"
@@ -771,9 +755,9 @@ $LIVE_SEARCH && OVERRIDES+=( -c 'web_search="live"' )
 [[ -n "$MODEL"  ]] && OVERRIDES+=( -m "$MODEL" )
 [[ -n "$EFFORT" ]] && OVERRIDES+=( -c "model_reasoning_effort=$EFFORT" )
 
-# ── force-new ─────────────────────────────────────────────────────────────
-if $FORCE_NEW || $RESET_ONLY; then
-  # Preserve old state before an explicit new lifecycle, while owning the lease.
+# ── reset ─────────────────────────────────────────────────────────────────
+if $RESET_ONLY; then
+  # Preserve old state while owning the lease.
   ARCHIVE=""
   ARCHIVE_FILES=()
   for suffix in id log log.1 rounds topic claim-prep candidate review-state review-loop approved dispatch-receipt last-usage.json usage.jsonl profile; do
@@ -796,11 +780,9 @@ if $FORCE_NEW || $RESET_ONLY; then
   rm -f "$ID_FILE" "$ROUNDS_FILE" \
         "$STATE_DIR/${THREAD}.topic" "$STATE_DIR/${THREAD}.last-abort" \
         "$PROFILE_FILE" "$STATE_DIR/${THREAD}.usage.jsonl" "$STATE_DIR/${THREAD}.last-usage.json"
-  if $RESET_ONLY; then
-    if [[ -n "$ARCHIVE" ]]; then echo "RESET thread $THREAD"
-    else echo "no saved state for $THREAD; nothing was reset"; fi
-    exit 0
-  fi
+  if [[ -n "$ARCHIVE" ]]; then echo "RESET thread $THREAD"
+  else echo "no saved state for $THREAD; nothing was reset"; fi
+  exit 0
 fi
 
 # Porcelain status for the candidate worktree. Runtime state lives below the

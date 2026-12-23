@@ -96,6 +96,7 @@ SD=.git/cc-codex-triage/threads
 UUID='0a1b2c3d-1111-4222-8333-444455556666'
 
 run() { OUT="$(bash "$DRIVER" "$@" 2>"$T/err" <<< "ping")"; RC=$?; }
+fresh() { run "$1" --reset-only; run "$@"; }
 # Line immediately following the first exact match of $2 in newline-joined
 # argv $1 — used to assert a flag's value is ADJACENT to it, not just present
 # somewhere in argv.
@@ -105,7 +106,7 @@ echo "== usage errors =="
 run "" ; [[ "$RC" -eq 1 ]] && ok "empty thread name -> exit 1" || bad "empty thread name (rc=$RC)"
 run 'bad/name'; [[ "$RC" -eq 1 ]] && ok "slash in thread name -> exit 1" || bad "slash thread (rc=$RC)"
 run --oneshto t1; [[ "$RC" -eq 1 ]] && grep -q "unknown flag" "$T/err" && ok "mistyped flag rejected, not a thread name" || bad "mistyped flag (rc=$RC)"
-run t1 --new --oneshot; [[ "$RC" -eq 1 ]] && ok "--new --oneshot mutually exclusive" || bad "new+oneshot (rc=$RC)"
+run t1 --new; [[ "$RC" -eq 1 ]] && ok "a reset is its own call: there is no --new" || bad "--new accepted (rc=$RC)"
 run t1 --oneshot --require-existing; [[ "$RC" -eq 1 ]] && ok "--oneshot --require-existing mutually exclusive" || bad "oneshot+require (rc=$RC)"
 
 echo "== initial dispatch persists UUID, reply on stdout =="
@@ -134,11 +135,6 @@ rm -rf "$SD"
 stdin_reached initial t1
 stdin_reached oneshot t1x --oneshot
 rm -rf "$SD"; run t1 >/dev/null 2>&1         # restore the t1 thread for later tests
-
-echo "== --new + --require-existing refused BEFORE destroying the thread =="
-run t1 --new --require-existing
-[[ "$RC" -eq 1 ]] && ok "combo refused with exit 1" || bad "combo rc=$RC"
-[[ "$(cat "$SD/t1.id" 2>/dev/null)" == "$UUID" ]] && ok "existing .id survived the refused combo" || bad ".id was destroyed"
 
 echo "== --reset-only clears one incarnation atomically without dispatch =="
 printf 'candidate\n' > "$SD/t1.candidate"
@@ -302,8 +298,8 @@ sed -i.bak '/^sandbox=/d' "$SD/sb-old.profile" 2>/dev/null; rm -f "$SD/sb-old.pr
 A="$(sb_argv sb-old)"
 [[ "$(next_after "$A" '-s')" == read-only ]] \
   && ok "a saved thread with no recorded sandbox resumes read-only" || bad "legacy thread argv: $A"
-sb_argv sb-ask --new >/dev/null; A="$(sb_argv sb-ask)"
-! has_s "$A" && ok "--new records the new thread's own mode" || bad "--new argv: $A"
+fresh sb-ask; A="$(sb_argv sb-ask)"
+! has_s "$A" && ok "a thread started after a reset has its own mode" || bad "argv after a reset: $A"
 
 echo "== Codex, not the driver, knows the effort levels =="
 run t7 --effort max; [[ "$RC" -eq 0 ]] && ok "a level the driver has never heard of is forwarded" || bad "effort max rc=$RC"
@@ -542,14 +538,14 @@ kill -TERM -"$WPID" 2>/dev/null || true
 i=0; while ! grep -q FAKE_REPLY "$SD/d2.log" 2>/dev/null && [[ $i -lt 150 ]]; do sleep 0.1; i=$((i+1)); done
 grep -q FAKE_REPLY "$SD/d2.log" 2>/dev/null && ok "reply landed despite the wrapper-pgid kill" || bad "reply lost after group kill"
 
-echo "== --topic labels a NEW thread, is never overwritten, and --new clears it =="
+echo "== --topic labels a new thread, is never overwritten, and a reset clears it =="
 rm -rf "$SD"
 run tl --topic "auth rewrite, session store"
 [[ "$(cat "$SD/tl.topic" 2>/dev/null)" == "auth rewrite, session store" ]] && ok "topic written on creation" || bad "topic not written: $(cat "$SD/tl.topic" 2>/dev/null)"
 run tl --topic "something else entirely"
 [[ "$(cat "$SD/tl.topic" 2>/dev/null)" == "auth rewrite, session store" ]] && ok "a later dispatch does not rewrite it" || bad "topic overwritten on resume"
-run tl --new --topic "fresh subject"
-[[ "$(cat "$SD/tl.topic" 2>/dev/null)" == "fresh subject" ]] && ok "--new clears it so the thread can be relabelled" || bad "--new did not reset the topic"
+fresh tl --topic "fresh subject"
+[[ "$(cat "$SD/tl.topic" 2>/dev/null)" == "fresh subject" ]] && ok "a reset clears it so the thread can be relabelled" || bad "the reset kept the topic"
 # A newline or tab in the label would break the one-record-per-line TSV index.
 run tl2 --topic "$(printf 'line one\nline two\tand a tab')"
 [[ "$(wc -l < "$SD/tl2.topic" | tr -d ' ')" == "1" ]] && ok "multi-line topic collapsed to one line" || bad "topic is not one line"
@@ -572,7 +568,7 @@ run tl4 --topic "$LONG"
 # --oneshot keeps no state at all, topic included.
 rm -f "$SD/tl3.topic"; run tl3 --oneshot --topic "throwaway"
 [[ ! -e "$SD/tl3.topic" ]] && ok "--oneshot writes no topic" || bad "oneshot left a topic file"
-# tl was relabelled by --new above, so assert against its CURRENT label.
+# tl was relabelled above, so assert against its CURRENT label.
 IDX="$(bash "$(dirname "$DRIVER")/thread-index.sh" --tsv 2>/dev/null)"
 printf '%s' "$IDX" | grep -q "^tl$(printf '\t')fresh subject" && ok "thread-index lists the label" || bad "thread-index did not surface the topic: $(printf '%s' "$IDX" | head -3)"
 # A dispatch that FAILS must not leave a label: the never-overwrite rule would
@@ -616,8 +612,6 @@ FAKE_CODEX_EXIT=1 bash "$DISPATCH" d-fail <<< "hi" >/dev/null 2>&1; rc=$?
 [[ "$rc" -eq 4 ]] && ok "a resume failure reaches the caller as 4, not 1" || bad "resume failure collapsed to rc=$rc"
 FAKE_CODEX_EXIT=1 bash "$DISPATCH" d-fail <<< "hi" 2>&1 >/dev/null | grep -q '/thread-new d-fail' \
   && ok "the exit-4 diagnostic names /thread-new, a command that exists" || bad "exit-4 diagnostic does not name /thread-new"
-FAKE_CODEX_EXIT=1 bash "$DISPATCH" d-fail <<< "hi" 2>&1 >/dev/null | grep -q -- '--new' \
-  && bad "exit-4 diagnostic still recommends --new" || ok "and no longer recommends the unexposed --new flag"
 bash "$DISPATCH" d-absent --require-existing <<< "hi" >/dev/null 2>&1; rc=$?
 [[ "$rc" -eq 6 ]] && ok "dispatch.sh forwards --require-existing: a missing thread exits 6" || bad "dispatch --require-existing rc=$rc"
 rm -rf "$SD"
@@ -841,8 +835,8 @@ rm -rf "$SD"; run tno                       # creates the thread, no label
 [[ ! -e "$SD/tno.topic" ]] && ok "no label when none was asked for" || bad "unexpected topic file"
 run tno --topic "subject of a much later question"
 [[ ! -e "$SD/tno.topic" ]] && ok "a resume does not label an existing thread" || bad "resume labelled the thread: $(cat "$SD/tno.topic")"
-run tno --new --topic "deliberate relabel"
-[[ "$(cat "$SD/tno.topic" 2>/dev/null)" == "deliberate relabel" ]] && ok "--new creates, so it labels" || bad "--new did not label"
+fresh tno --topic "deliberate relabel"
+[[ "$(cat "$SD/tno.topic" 2>/dev/null)" == "deliberate relabel" ]] && ok "a reset name is created again, so it is labelled" || bad "no label after a reset"
 
 echo "== a --topic value equal to --detach survives argument forwarding =="
 # The forwarding pass filtered every argument equal to "--detach", including a
@@ -872,17 +866,14 @@ rm -f "$SD/pg.active"
 echo "== last-abort belongs to the thread, not to whatever ran last =="
 # The marker records that a dispatch was KILLED before it could reply. A
 # throwaway never writes one (abort_dispatch skips oneshot), so it must not
-# delete one either; and --new discards the incarnation the marker described,
+# delete one either; a reset discards the incarnation the marker described,
 # so it must.
 rm -rf "$SD"; run la >/dev/null 2>&1
 printf 'signal=TERM\nthread=la\n' > "$SD/la.last-abort"
 run la --oneshot >/dev/null 2>&1
 [[ -f "$SD/la.last-abort" ]] && ok "a successful --oneshot leaves the thread's abort marker alone" || bad "oneshot erased the persistent thread's abort marker"
-# The replacement dispatch must FAIL here. A successful one clears the marker
-# on its own, so asserting against it proves nothing about --new — the first
-# version of this test passed with the fix reverted.
-FAKE_CODEX_EXIT=1 run la --new >/dev/null 2>&1
-[[ ! -f "$SD/la.last-abort" ]] && ok "--new discards the previous incarnation's abort marker, even when the replacement fails" || bad "--new kept a marker describing a thread it just destroyed"
+run la --reset-only
+[[ ! -f "$SD/la.last-abort" ]] && ok "a reset discards the abort marker" || bad "the reset kept a marker describing a thread it just destroyed"
 rm -rf "$SD"
 
 echo "== thread-index: the surface a skill runs unprompted =="
@@ -1039,7 +1030,7 @@ fi
 grep -q 'busy' "$T/r1a.err" "$T/r1b.err" && ok "loser explained the refusal" || bad "no busy message: $(cat "$T/r1a.err" "$T/r1b.err")"
 [[ ! -e "$SD/r1.active" && ! -e "$SD/r1.active.lock" ]] && ok "lease + mutex both released after the race" || bad "leftover lease/lock: $(ls "$SD" 2>/dev/null)"
 
-echo "== busy --new: refused BEFORE any state reset (sidecars byte-for-byte intact) =="
+echo "== busy reset: refused BEFORE any state reset (sidecars byte-for-byte intact) =="
 rm -rf "$SD"; mkdir -p "$SD"
 printf '%s' "$UUID" > "$SD/n1.id"
 echo "3" > "$SD/n1.rounds"
@@ -1049,13 +1040,6 @@ printf 'approved-sha\n' > "$SD/n1.approved"
 mkdir -p "$T/n1snap"; cp "$SD"/n1.* "$T/n1snap/"
 sleep 30 & NL=$!
 printf '%s' "$NL" > "$SD/n1.active"
-run n1 --new
-[[ "$RC" -eq 10 ]] && ok "busy --new -> exit 10" || bad "busy --new rc=$RC err=$(cat "$T/err")"
-same=true
-for f in n1.id n1.rounds n1.candidate n1.review-state n1.approved; do
-  cmp -s "$SD/$f" "$T/n1snap/$f" || { same=false; bad "sidecar changed by the refused --new: $f"; }
-done
-$same && ok "every sidecar byte-for-byte unchanged"
 run n1 --reset-only
 [[ "$RC" -eq 10 ]] && ok "busy reset-only loses before deleting state" \
   || bad "busy reset-only rc=$RC err=$(cat "$T/err")"
@@ -1071,8 +1055,8 @@ printf '%s' "$NL" > "$SD/n2.active"
 run n2
 [[ "$RC" -eq 10 ]] && ok "busy thread with invalid .id -> exit 10" || bad "busy invalid-id rc=$RC err=$(cat "$T/err")"
 [[ "$(cat "$SD/n2.id" 2>/dev/null)" == "not-a-uuid" ]] && ok "invalid .id NOT discarded while busy" || bad ".id touched: '$(cat "$SD/n2.id" 2>/dev/null)'"
-run n2 --new
-[[ "$RC" -eq 10 && "$(cat "$SD/n2.id" 2>/dev/null)" == "not-a-uuid" ]] && ok "busy --new + invalid .id: refused, .id intact" || bad "busy --new invalid-id rc=$RC id='$(cat "$SD/n2.id" 2>/dev/null)'"
+run n2 --reset-only
+[[ "$RC" -eq 10 && "$(cat "$SD/n2.id" 2>/dev/null)" == "not-a-uuid" ]] && ok "busy reset + invalid .id: refused, .id intact" || bad "busy reset invalid-id rc=$RC id='$(cat "$SD/n2.id" 2>/dev/null)'"
 kill "$NL" 2>/dev/null; wait "$NL" 2>/dev/null
 
 echo "== stale acquisition mutex (crashed acquirer) is stolen, dispatch proceeds =="
@@ -1567,10 +1551,10 @@ grep -q "changes model from m-first to m-second" "$T/err" \
   && ok "an explicit model change is announced" || bad "no change notice: $(cat "$T/err")"
 [[ "$(wc -l < "$SD/prof.usage.jsonl" | tr -d ' ')" -eq 3 ]] \
   && ok "every completed round is kept in the usage journal" || bad "usage journal lines: $(wc -l < "$SD/prof.usage.jsonl" 2>/dev/null)"
-FAKE_CODEX_ARGV="$T/prof4.argv" run prof --new
+FAKE_CODEX_ARGV="$T/prof4.argv" fresh prof
 A4="$(tr '\0' '\n' < "$T/prof4.argv")"
 [[ "$RC" -eq 0 && "$A4" != *m-second* && "$A4" != *m-first* ]] \
-  && ok "--new starts without the old profile" || bad "--new argv: $A4"
+  && ok "a reset thread starts without the old profile" || bad "argv after a reset: $A4"
 
 echo "== diagnostic tails printed to the caller mask credentials =="
 RED_OUT="$(printf 'ERROR: 401 Incorrect API key provided: sk-svcacctABCDEFGHIJKLfvMA\nAuthorization: Bearer abcdefghijklmnop123\nkeep this line\n' | bash "$(dirname "$DRIVER")/redact.sh")"
@@ -1584,15 +1568,15 @@ for f in codex-thread.sh detach-watch.sh; do
   fi
 done
 
-echo "== --new retires the thread's profile and usage for the next resume too =="
+echo "== a reset retires the thread's profile and usage for the next resume too =="
 FAKE_CODEX_ARGV="$T/pr1.argv" run prnew --model m-old --effort high
-FAKE_CODEX_ARGV="$T/pr2.argv" run prnew --new
+FAKE_CODEX_ARGV="$T/pr2.argv" fresh prnew
 FAKE_CODEX_ARGV="$T/pr3.argv" run prnew
 A3="$(tr '\0' '\n' < "$T/pr3.argv")"
 [[ "$RC" -eq 0 && "$A3" != *m-old* && "$A3" != *model_reasoning_effort=high* ]] \
-  && ok "a resume after --new does not bring the old model back" || bad "resume after --new argv: $A3"
+  && ok "a resume after it does not bring the old model back" || bad "resume after a reset argv: $A3"
 [[ "$(wc -l < "$SD/prnew.usage.jsonl" | tr -d ' ')" -eq 2 ]] \
-  && ok "the new lifecycle's usage journal starts fresh" || bad "usage lines after --new: $(wc -l < "$SD/prnew.usage.jsonl" 2>/dev/null)"
+  && ok "the new lifecycle's usage journal starts fresh" || bad "usage lines after a reset: $(wc -l < "$SD/prnew.usage.jsonl" 2>/dev/null)"
 
 echo "== credentials inside serialized JSON diagnostics are masked =="
 ESC_OUT="$(printf '{"type":"error","message":"{\\"error\\":{\\"api_key\\":\\"SYNTHETIC_CREDENTIAL_123456789\\",\\"token\\": \\"another-secret-value-99\\"}}"}\n' | bash "$(dirname "$DRIVER")/redact.sh")"
@@ -1601,7 +1585,7 @@ ESC_OUT="$(printf '{"type":"error","message":"{\\"error\\":{\\"api_key\\":\\"SYN
 
 echo "== a resume reads the thread profile under the lease, not before it =="
 # Resumer B reaches its stdin read (a cat shim signals it) and waits. Meanwhile A recreates the same
-# thread with --new --read-only. B must then resume the NEW incarnation read-only: a profile read
+# thread read-only after a reset. B must then resume the NEW incarnation read-only: a profile read
 # before the lease would still say `sandbox=configured` and B would drop -s read-only and write it back.
 rm -rf "$SD"; mkdir -p "$T/racebin"
 cat > "$T/racebin/cat" <<'SHIM'
@@ -1617,7 +1601,7 @@ RACE_READY="$T/race.ready" FAKE_CODEX_ARGV="$T/race-b.argv" PATH="$T/racebin:$PA
 RACE_B=$!
 for _ in $(seq 200); do [[ -e "$T/race.ready" ]] && break; sleep 0.05; done
 [[ -e "$T/race.ready" ]] && ok "resumer reached its prompt read" || bad "resumer never reached its prompt read"
-run race --new --read-only
+fresh race --read-only
 : > "$T/race.done"
 wait "$RACE_B"; RACE_RC=$?
 race_argv="$(tr '\0' '\n' < "$T/race-b.argv")"

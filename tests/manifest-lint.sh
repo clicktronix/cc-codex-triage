@@ -231,7 +231,7 @@ for flag in --oneshot --topic --model --effort; do
   awk '/^argument-hint:/{print; exit}' "$THREAD_COMMAND" | grep -qF -- "$flag" && ok || bad "thread hint lacks $flag"
 done
 THREAD_NEW="$ROOT/plugins/cc-codex-triage/commands/thread-new.md"
-if grep -q -- '--reset-only' "$THREAD_NEW" && ! grep -q -- ' --new ' "$THREAD_NEW"; then
+if grep -q -- '--reset-only' "$THREAD_NEW" && ! grep -q 'scripts/dispatch\.sh' "$THREAD_NEW"; then
   ok
 else
   bad "commands/thread-new.md must reset only, without starting a paid dispatch"
