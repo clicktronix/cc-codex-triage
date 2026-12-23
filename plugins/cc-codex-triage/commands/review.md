@@ -55,4 +55,4 @@ Send intent, scope and test evidence per the skill's Prompt boundary.
 ## Required review
 
 Read `${CLAUDE_PLUGIN_ROOT}/skills/codex-triage/references/required-review.md`
-for `--required`. Record each completed verdict on the reviewed SHA before the first edit or commit, including `REQUEST_CHANGES`.
+for `--required`.

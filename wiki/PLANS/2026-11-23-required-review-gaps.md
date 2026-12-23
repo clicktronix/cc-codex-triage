@@ -49,7 +49,7 @@ review rows.
    exactly those lines, and `record` refuses a round whose logged prompt does not, as it does for
    the header (`STALE`, `prompt_scope_mismatch`). `verdict.sh` ignores trailing spaces, tabs and CR on reply lines and
    still rejects a verdict line that carries anything else.
-6. `STALE (dirty_worktree)` lists the paths in the way, twenty and a count of the rest. The footer asks the reviewer to leave the
+6. A round whose candidate changed during the call is `STALE (dispatch_incomplete)` and lists the paths in the way, twenty and a count of the rest; a change after the call is for `check` to refuse. The footer asks the reviewer to leave the
    worktree as found. The sandbox of a required round is unchanged.
 7. `--integration` is accepted only for a merge that differs from the tree
    `git merge-tree --write-tree` computes from its two parents in nothing but the files Git reports

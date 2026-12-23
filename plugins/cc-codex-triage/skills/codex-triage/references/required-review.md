@@ -53,8 +53,7 @@ The first round pins base, spec, and cap for the life of the thread; `renew` kee
    A successful `abort` prints `ABORTED` and exits 10; begin again. If it reports `ROUND_COMPLETED`,
    use `record` instead.
 
-4. Record immediately, before any edit or commit, including after `REQUEST_CHANGES`.
-   On approval, check the exact candidate:
+4. Record every reply, `REQUEST_CHANGES` included. On approval, check the exact candidate:
 
    ```bash
    "${CLAUDE_PLUGIN_ROOT}/scripts/review-state.sh" record "$THREAD" "$CLAIM_TOKEN" || exit $?
@@ -67,7 +66,8 @@ The first round pins base, spec, and cap for the life of the thread; `renew` kee
    CC_CODEX_REQUIRED_REVIEW APPROVE thread=<thread> head=<sha> tree=<sha> base_sha=<sha> spec_path=<path>
    ```
 
-   The owner applies its separate publication permissions.
+   `check` exits 11 while the checkout differs from the approved candidate. Restore it and repeat
+   `check`: the approval stays recorded. The owner applies its separate publication permissions.
 
 ### Integration round
 
@@ -95,12 +95,10 @@ holds none.
 - `NO_DECISION`: the reply does not hold exactly one bare `APPROVE` or `REQUEST_CHANGES` line, outside
   code fences and last. Begin again and name what was wrong with the reply.
 - `NO_REPLY`: no dispatch completed for the claim. Nothing is spent; `abort` it.
-- `STALE (dirty_worktree)`: the message lists the paths in the way. Remove or
-  ignore a file the reviewer's command left behind before the next round.
-- `STALE (dispatch_incomplete)`: no completion receipt. Read the dispatch error, including any strict
-  mutation warning, before the next round; the candidate may be unchanged.
-- `STALE` for any other reason: the reply does not cover the current candidate or was not sent with its
-  header and footer. Begin again on the current clean commit.
+- `STALE (dispatch_incomplete)`: the call failed, or the candidate changed during it. Read the dispatch
+  error, and remove or ignore a file the reviewer's command left behind, before the next round.
+- `STALE` for any other reason: the reply was not sent with its header and footer, or cannot be matched
+  to the claim. Begin again.
 
 ## At the cap
 
@@ -133,7 +131,7 @@ spec is refused, and a reset loses the contract. `/status` shows renewals and to
 ## Candidate stability
 
 The driver checks the clean HEAD/tree before and after the call. These are endpoint checks, so the
-owner must keep the candidate stable from `begin` to `record`.
+owner must keep the candidate stable from `begin` until the dispatch ends.
 Claiming a new round supersedes the earlier approval. A rejected advisory call preserves it.
 
 Keep the initial literal base SHA when the target branch advances: integrate the target

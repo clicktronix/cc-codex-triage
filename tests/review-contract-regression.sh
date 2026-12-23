@@ -30,6 +30,7 @@ for arg in "$@"; do
 done
 cat >/dev/null
 [ -z "${FAKE_CODEX_CALLS:-}" ] || echo called >> "$FAKE_CODEX_CALLS"
+[ -z "${FAKE_LEFTOVER:-}" ] || echo x > "$FAKE_LEFTOVER"
 printf '{"type":"thread.started","thread_id":"0a1b2c3d-1111-4222-8333-444455556666"}\n'
 printf '%s\n%s\n' "${FAKE_REVIEW_BODY:-reviewed the exact candidate; see app.txt:1}" "${FAKE_REVIEW_VERDICT:-APPROVE}" > "$out"
 STUB
@@ -221,6 +222,11 @@ $FTR" 2>"$T/err")"; RC=$?
 [[ "$RC" -eq 0 && -s "$T/calls" && "$PF_OUT" == *APPROVE ]] \
   && ok "the generated header and footer dispatch and the round records" \
   || bad "generated header rc=$RC out=$PF_OUT err=$(cat "$T/err")"
+FAKE_CODEX_CALLS="$T/calls" CC_DISPATCH_WAIT=10 "$DISPATCH" preflight-route <<< "$HDR
+Review the candidate.
+$FTR" >/dev/null 2>"$T/err"; RC=$?
+[[ "$RC" -eq 10 && "$(wc -l < "$T/calls" | tr -d ' ')" == 1 ]] && grep -q ROUND_COMPLETED "$T/err" \
+  && ok "a claim that already has its reply takes no second dispatch" || bad "second dispatch rc=$RC calls=$(wc -l < "$T/calls") err=$(cat "$T/err")"
 "$STATE" record preflight-route "$CLAIM" >/dev/null 2>&1 \
   && ok "the round dispatched with the generated header is recordable" \
   || bad "generated-header round did not record"
@@ -463,14 +469,14 @@ FAKE_REVIEW_BODY="no location here" append_reply close REQUEST_CHANGES
 # A round without a verdict reviewed nothing: the closing round starts at the last candidate that got one.
 git reset -q --hard "$APPROVED_HEAD"
 begin unread 1; CLB="$(field "$SD/unread.candidate" base_sha)"
-append_reply unread APPROVE; printf 'x\n' > leftover.txt
+FAKE_LEFTOVER=leftover.txt append_reply unread APPROVE 2>/dev/null
 "$STATE" record unread "$CLAIM" >/dev/null 2>&1; rm -f leftover.txt
 printf 'unread\n' > app.txt; git commit -qam "a commit nobody read"
 BOUT="$("$STATE" begin unread --base "$CLB" --spec docs/spec.md --closing 2>&1)"
 [[ "$("$STATE" renew unread --by owner 2>&1)" == RENEWED* && "$BOUT" == *renew* ]] && ok "a used-up set can be renewed as the refusal says, whatever ended it" || bad "renew after a stale last round: $BOUT"
 "$STATE" reset unread >/dev/null 2>&1; git reset -q --hard "$APPROVED_HEAD"
 begin unread 1; CLB="$(field "$SD/unread.candidate" base_sha)"
-append_reply unread APPROVE; printf 'x\n' > leftover.txt
+FAKE_LEFTOVER=leftover.txt append_reply unread APPROVE 2>/dev/null
 "$STATE" record unread "$CLAIM" >/dev/null 2>&1; rm -f leftover.txt
 printf 'unread\n' > app.txt; git commit -qam "a commit nobody read"
 BOUT="$("$STATE" begin unread --base "$CLB" --spec docs/spec.md 2>&1)"
@@ -484,7 +490,7 @@ append_reply late REQUEST_CHANGES; "$STATE" record late "$CLAIM" >/dev/null 2>&1
 LAST_READ="$(git rev-parse HEAD)"
 printf 'fix one\n' > app.txt; git commit -qam "fix of round one"
 BOUT="$("$STATE" begin late --base "$CLB" --spec docs/spec.md 2>&1)"; CLAIM="$(sed -n 's/.* claim=\([0-9a-f]*\) .*/\1/p' <<<"$BOUT")"
-append_reply late APPROVE; printf 'x\n' > leftover.txt
+FAKE_LEFTOVER=leftover.txt append_reply late APPROVE 2>/dev/null
 "$STATE" record late "$CLAIM" >/dev/null 2>&1; rm -f leftover.txt
 BOUT="$("$STATE" begin late --base "$CLB" --spec docs/spec.md --closing 2>&1)"; BRC=$?
 [[ "$BRC" -eq 0 && "$BOUT" == *"closing_of=$LAST_READ"* ]] && ok "a stale last round leaves its fixes to the closing round, with no new commit needed" || bad "closing after a stale last round rc=$BRC $BOUT"
@@ -492,7 +498,7 @@ CLAIM="$(sed -n 's/.* claim=\([0-9a-f]*\) .*/\1/p' <<<"$BOUT")"
 append_reply late COMMENT; printf 'moved\n' > app.txt; git commit -qam "a fix before the record"
 "$STATE" record late "$CLAIM" >/dev/null 2>&1; RRC=$?
 BOUT="$("$STATE" begin late --base "$CLB" --spec docs/spec.md --closing 2>&1)"; BRC=$?
-[[ "$RRC" -eq 11 && "$BRC" -eq 10 && "$BOUT" == *"had its closing round"* ]] && ok "a reply on a candidate that moved spends the closing round, without a verdict too" || bad "closing after a moved candidate rc=$RRC/$BRC $BOUT"
+[[ "$RRC" -eq 10 && "$BRC" -eq 10 && "$BOUT" == *"had its closing round"* ]] && ok "a reply on a candidate that moved spends the closing round, without a verdict too" || bad "closing after a moved candidate rc=$RRC/$BRC $BOUT"
 sed -i.bak -e '/^reviewed_head=/d' -e '/^closing_used=/d' -e '/^blocked/d' "$SD/late.candidate"
 BOUT="$("$STATE" begin late --base "$CLB" --spec docs/spec.md --closing 2>&1)"
 [[ "$BOUT" == *CLOSING_REFUSED* && "$BOUT" == *"no reviewed candidate is recorded"* ]] && ok "a claim of an older version has none" || bad "closing on an older claim: $BOUT"
@@ -1035,21 +1041,24 @@ EOF
   && ok "a direct dispatch with the header alone earns no approval" \
   || bad "footerless round rc=$RC reason=$(field "$SD/footerless.review-state" reason)"
 
-echo "== fail closed on candidate and prompt drift =="
+echo "== a change after the call keeps the verdict, and check still guards the candidate =="
 begin dirty 3
 append_reply dirty APPROVE
 printf 'dirty\n' >> app.txt
 "$STATE" record dirty "$CLAIM" >/dev/null 2>"$T/err"; RC=$?
-[[ "$RC" -eq 11 && "$(field "$SD/dirty.review-state" reason)" == dirty_worktree ]] && grep -q ' M app.txt' "$T/err" \
-  && ok "a dirty worktree cannot inherit approval, and the refusal names the path" \
-  || bad "dirty candidate rc=$RC reason=$(field "$SD/dirty.review-state" reason)"
+"$STATE" check dirty >/dev/null 2>&1; CRC=$?
 git restore app.txt
+"$STATE" check dirty >/dev/null 2>&1; CRC2=$?
+[[ "$RC" -eq 0 && "$CRC" -eq 11 && "$CRC2" -eq 0 ]] \
+  && ok "a dirty worktree is refused by check until it is restored" || bad "dirty candidate rc=$RC check=$CRC/$CRC2 $(cat "$T/err")"
+
+echo "== fail closed on candidate and prompt drift =="
 begin crowded 3
-append_reply crowded APPROVE
-for n in $(seq 1 25); do : > "left-$n.tmp"; done
+FAKE_LEFTOVER=left-1.tmp append_reply crowded APPROVE 2>/dev/null
+for n in $(seq 2 25); do : > "left-$n.tmp"; done
 "$STATE" record crowded "$CLAIM" >/dev/null 2>"$T/err"
-[[ "$(grep -c '^?? left-' "$T/err")" -eq 20 ]] && grep -q '5 more' "$T/err" \
-  && ok "a long list of paths is cut with the count of the rest" || bad "crowded worktree: $(cat "$T/err")"
+[[ "$(field "$SD/crowded.review-state" reason)" == dispatch_incomplete && "$(grep -c '^?? left-' "$T/err")" -eq 20 ]] && grep -q '5 more' "$T/err" \
+  && ok "a file that appeared during the call makes the round stale, and a long list of paths is cut with the count of the rest" || bad "crowded worktree: $(cat "$T/err")"
 rm -f left-*.tmp
 
 begin moved 3
@@ -1057,10 +1066,11 @@ OLD_HEAD="$(git rev-parse HEAD)"
 append_reply moved APPROVE docs/spec.md "$OLD_HEAD"
 printf 'next\n' >> app.txt
 git add app.txt && git commit -qm next
-"$STATE" record moved "$CLAIM" >/dev/null 2>"$T/err"; RC=$?
-[[ "$RC" -eq 11 && "$(field "$SD/moved.review-state" reason)" == head_moved ]] \
-  && ok "a moved HEAD makes the verdict stale" \
-  || bad "moved candidate rc=$RC reason=$(field "$SD/moved.review-state" reason)"
+MOUT="$("$STATE" record moved "$CLAIM" 2>"$T/err")"; RC=$?
+"$STATE" check moved >/dev/null 2>&1; CRC=$?
+[[ "$RC" -eq 0 && "$MOUT" == "APPROVE head=$OLD_HEAD "* && "$CRC" -eq 11 ]] \
+  && ok "a commit after the call inherits no approval" \
+  || bad "moved candidate rc=$RC check=$CRC out=$MOUT"
 
 begin scope 3
 append_reply scope APPROVE docs/other.md

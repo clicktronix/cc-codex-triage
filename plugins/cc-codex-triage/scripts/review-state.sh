@@ -325,6 +325,7 @@ INTEGRATION_ROUND: $(git rev-parse "$H_HEAD^2" 2>/dev/null) was merged into the 
 CLOSING_ROUND: earlier rounds covered the candidate up to $H_CLOSING. This is a follow-up round over the changes $H_CLOSING..$H_HEAD and what they touch."
     if [ "$VERB" = header ]; then printf '%s\n' "$HEADER"; exit 0; fi
     PROMPT_IN="$(cat)"
+    unanswered || die 10 "ROUND_COMPLETED: this claim has its reply; record it before another dispatch"
     [ "$(printf '%s\n' "$PROMPT_IN" | head -n "$(printf '%s\n' "$HEADER" | wc -l | tr -d ' ')")" = "$HEADER" ] \
       || die 14 "PROMPT_SCOPE_MISMATCH before dispatch: the prompt must begin with exactly these lines (review-state.sh header $THREAD):
 $HEADER"
@@ -451,7 +452,7 @@ $FOOTER"
     INTEGRATION_OF=""; INTEGRATION_RETRY=""
     # A closing round is the one round past the cap in a set: it reads the fixes made since the last
     # reviewed candidate, which would otherwise reach the target unread. Any reply spends the round,
-    # one on a candidate that moved included; only a verdict on this candidate makes it reviewed.
+    # a stale one included; only a verdict on this candidate makes it reviewed.
     CLOSING_OF=""; CLOSING_USED="$(field "$CANDIDATE" closing_used)"
     REVIEWED_HEAD="$(field "$CANDIDATE" reviewed_head)"; BLOCKED="$(field "$CANDIDATE" blocked)"
     if $INTEGRATION; then
@@ -557,7 +558,6 @@ $FOOTER"
     ' > "$RECORD_TMP"
     VERDICT="$(bash "$VERDICT_HELPER" "$RECORD_TMP" 2>/dev/null)"; VRC=$?
     [ "$VRC" -eq 0 ] || VERDICT=NONE
-    HEAD_SHA="$(head_sha 2>/dev/null || true)"; TREE_SHA="$(tree_sha 2>/dev/null || true)"
 
     C_HEAD="$(field "$CANDIDATE" head)"; C_TREE="$(field "$CANDIDATE" tree)"
     C_BASE="$(field "$CANDIDATE" base_sha)"; C_SPEC="$(field "$CANDIDATE" spec_path)"
@@ -569,17 +569,13 @@ $FOOTER"
     valid_decimal "$LOOP_START" 7 && valid_decimal "$C_ATTEMPT" 7 \
       && valid_decimal "$ROUND_BEFORE" 7 && valid_decimal "$CURRENT_ROUND" 7 \
       && START_VALID=true
-    # One STALE status, several distinct causes. Recording the same string for all of them left the
-    # operator unable to choose a recovery — "the candidate moved" and "the reply cannot be
-    # attributed to this dispatch" need opposite actions, and guessing wrong destroys a candidate
-    # that was fine. Ordered from the state that invalidates everything downwards.
+    # One STALE status, several causes, ordered from the state that invalidates everything downwards.
+    # The receipt says that the candidate stood still during the call. What the checkout looks like now
+    # is `check`'s question: a file that appeared since must not cost a paid verdict.
     STALE_REASON=""
     if ! $CAP_VALID; then STALE_REASON=malformed_cap
     elif ! $START_VALID; then STALE_REASON=malformed_round_state
     elif [ -z "$C_BASE" ] || [ -z "$C_SPEC" ]; then STALE_REASON=malformed_candidate_scope
-    elif ! clean_candidate; then STALE_REASON=dirty_worktree
-    elif [ "$HEAD_SHA" != "$C_HEAD" ]; then STALE_REASON=head_moved
-    elif [ "$TREE_SHA" != "$C_TREE" ]; then STALE_REASON=tree_moved
     elif [ "$CURRENT_ROUND" -ne $((ROUND_BEFORE + 1)) ]; then STALE_REASON=round_counter_mismatch
     elif ! prompt_scope_exact "$RECORD_TMP" "$C_BASE" "$C_HEAD" "$C_SPEC"; then
       STALE_REASON=prompt_scope_mismatch
@@ -591,22 +587,19 @@ $FOOTER"
       STALE_REASON=dispatch_candidate_mismatch
     fi
     if [ -n "$STALE_REASON" ]; then
-      # A reply came, though not for this candidate: the round was given, as a stale attempt counts.
+      # A reply came, though it cannot be matched: the round was given, as a stale attempt counts.
       [ ! -s "$RECORD_TMP" ] || spend_closing
-      write_state STALE "$VERDICT" false "$HEAD_SHA" "$TREE_SHA" "$(round_now)" "$STALE_REASON" || exit 1
+      write_state STALE "$VERDICT" false "$C_HEAD" "$C_TREE" "$(round_now)" "$STALE_REASON" || exit 1
       if [ "$STALE_REASON" = dispatch_incomplete ]; then
-        echo "STALE ($STALE_REASON): no completed dispatch receipt; inspect the dispatch error before retrying within the remaining rounds" >&2
-      elif [ "$STALE_REASON" = dirty_worktree ]; then
+        echo "STALE ($STALE_REASON): the call failed or the candidate changed during it; inspect the dispatch error before the next round" >&2
         # Name what is in the way: a file a reviewer's command left behind repeats every round
-        # until it is ignored or removed, and the bare reason did not say which file.
-        echo "STALE ($STALE_REASON): verdict does not cover the current clean candidate; the worktree holds:" >&2
+        # until it is ignored or removed.
         DIRTY="$(git status --porcelain -uall --ignore-submodules=none 2>/dev/null)"
         DIRTY_COUNT="$(printf '%s\n' "$DIRTY" | grep -c .)"
-        printf '%s\n' "$DIRTY" | head -n 20 >&2
+        [ "$DIRTY_COUNT" -eq 0 ] || { echo "The worktree holds:"; printf '%s\n' "$DIRTY" | head -n 20; } >&2
         [ "$DIRTY_COUNT" -le 20 ] || echo "... and $((DIRTY_COUNT - 20)) more" >&2
-        echo "Remove or ignore what a reviewer's command left behind; your own edits wait until the round is recorded." >&2
       else
-        echo "STALE ($STALE_REASON): verdict does not cover the current clean candidate" >&2
+        echo "STALE ($STALE_REASON): the reply cannot be matched to this claim" >&2
       fi
       exit 11
     fi

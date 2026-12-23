@@ -104,7 +104,7 @@ them is a breaking change.
 | 1 | Argument error, or review state that is damaged (`INVALID_CLAIM_STATE`) or was not saved; the reason is on stderr, the usage line only for a malformed command |
 | 2 | Python unavailable to resolve state outside Git (`mode`) |
 | 7 | Unsafe or unreadable state, a claim record that was not saved, lock busy, no Git repository, Python unavailable in `record` |
-| 10 | Outcome named on stderr: a refusal (`CAP_REACHED`, `CONTRACT_EXISTS`, `NO_APPROVAL`, `NO_REPLY`, `RENEW_REFUSED`, `REQUIRED_THREAD_RESERVED`, …), a recorded round without approval (`REQUEST_CHANGES`, `NO_FINDINGS`, `NO_DECISION`, `CAP_REACHED`), or `ABORTED`, which is how a successful `abort` ends |
+| 10 | Outcome named on stderr: a refusal (`CAP_REACHED`, `CONTRACT_EXISTS`, `NO_APPROVAL`, `NO_REPLY`, `RENEW_REFUSED`, `REQUIRED_THREAD_RESERVED`, `ROUND_COMPLETED`, …), a recorded round without approval (`REQUEST_CHANGES`, `NO_FINDINGS`, `NO_DECISION`, `CAP_REACHED`), or `ABORTED`, which is how a successful `abort` ends |
 | 11 | `STALE`: the approval or claim no longer matches the clean candidate |
 | 13 | Candidate not clean, spec untracked or a symlink, no HEAD |
 | 14 | Prompt header or footer differs from the claim; nothing was dispatched |
