@@ -35,7 +35,9 @@ usage() {
   exit 1
 }
 die() { _code="$1"; shift; echo "$*" >&2; exit "$_code"; }
-damaged_loop() { die 1 "INVALID_CLAIM_STATE: invalid required review $1 in $LOOP_STATE; follow the Recovery section of references/required-review.md"; }
+damaged_loop() { # what [file]
+  die 1 "INVALID_CLAIM_STATE: invalid required review $1 in ${2:-$LOOP_STATE}; follow the Recovery section of references/required-review.md"
+}
 
 VERB="${1:-}"; THREAD="${2:-}"
 [ -n "$VERB" ] && [ -n "$THREAD" ] || usage
@@ -373,8 +375,10 @@ $FOOTER"
     ! $INTEGRATION || ! $CLOSING || usage
     # Without --cap: the interrupted claim's cap, then the thread's pinned cap, then 7.
     if [ -z "$CAP" ]; then
-      CAP="$(field "$PREPARED" cap)"
-      [ -n "$CAP" ] || CAP="$(field "$LOOP_STATE" cap)"
+      for CAP_FILE in "$PREPARED" "$LOOP_STATE"; do
+        CAP="$(field "$CAP_FILE" cap)"
+        case "$CAP" in '') ;; [1-7]) break ;; *) damaged_loop cap "$CAP_FILE" ;; esac
+      done
       CAP="${CAP:-7}"
     fi
     case "$CAP" in [1-7]) ;; *) echo "required review cap must be 1..7" >&2; exit 1 ;; esac
@@ -447,8 +451,8 @@ $FOOTER"
       LOOP_START="$CURRENT_ROUND"
       ATTEMPTS=0
     fi
-    valid_decimal "$LOOP_START" 7 && valid_decimal "$CURRENT_ROUND" 7 && [ "$CURRENT_ROUND" -ge "$LOOP_START" ] \
-      || damaged_loop "round counter"
+    valid_decimal "$CURRENT_ROUND" 7 && [ "$CURRENT_ROUND" -ge "$LOOP_START" ] \
+      || damaged_loop "round counter" "$STATE_DIR/$THREAD.rounds"
     [ -n "$ATTEMPTS" ] || ATTEMPTS=$((CURRENT_ROUND - LOOP_START))
     valid_decimal "$ATTEMPTS" 7 || damaged_loop "attempt count"
     # An integration round re-earns an approval after the target was merged into an approved

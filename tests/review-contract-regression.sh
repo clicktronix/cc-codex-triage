@@ -970,9 +970,19 @@ sed -i.bak 's/^cap=.*/cap=x/' "$SD/two-verdicts.review-loop"
 BOUT="$("$STATE" begin two-verdicts --base "$BASE0" --spec docs/spec.md --cap 2 2>&1)"; BRC=$?
 [[ "$BRC" -eq 1 && "$BOUT" == *INVALID_CLAIM_STATE* && "$BOUT" == *Recovery* ]] \
   && ok "a damaged loop file points at Recovery, not at the arguments" || bad "damaged loop rc=$BRC out=$BOUT"
+BOUT="$("$STATE" begin two-verdicts --base "$BASE0" --spec docs/spec.md 2>&1)"; BRC=$?
+[[ "$BRC" -eq 1 && "$BOUT" == *INVALID_CLAIM_STATE*"two-verdicts.review-loop"* ]] \
+  && ok "also when the cap is read from it" || bad "damaged loop without --cap rc=$BRC out=$BOUT"
 "$STATE" reset two-verdicts >/dev/null 2>&1
 ROUT="$("$STATE" renew two-verdicts --by owner 2>&1)"; RRC=$?
 [[ "$RRC" -eq 10 && "$ROUT" == *RENEW_REFUSED*"used up"* ]] && ok "a refused renewal says when one is accepted" || bad "renew without a loop rc=$RRC out=$ROUT"
+begin lost-rounds 1
+append_reply lost-rounds REQUEST_CHANGES; "$STATE" record lost-rounds "$CLAIM" >/dev/null 2>&1
+"$STATE" renew lost-rounds --by owner >/dev/null 2>&1; rm -f "$SD/lost-rounds.rounds"
+BOUT="$("$STATE" begin lost-rounds --base "$BASE0" --spec docs/spec.md 2>&1)"; BRC=$?
+[[ "$BRC" -eq 1 && "$BOUT" == *INVALID_CLAIM_STATE*"lost-rounds.rounds"* && "$BOUT" != *review-loop* ]] \
+  && ok "a lost round counter is named, not the intact loop file" || bad "lost rounds rc=$BRC out=$BOUT"
+"$STATE" reset lost-rounds >/dev/null 2>&1
 begin unsaved 2
 append_reply unsaved REQUEST_CHANGES
 mkdir -p "$T/nomv"; printf '#!/bin/sh\nexit 1\n' > "$T/nomv/mv"; chmod +x "$T/nomv/mv"
