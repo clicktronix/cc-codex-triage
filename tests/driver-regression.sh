@@ -684,6 +684,9 @@ CUT="$(bash "$(dirname "$DRIVER")/redact.sh" <<< "$WORDS")"
 CUT="$(printf '%s\n' '{"m":"\nsk-abcdefghijklmnop"} KEYsk-abcdefghijklmnop k=sk-abcdefghijklmnop' | bash "$(dirname "$DRIVER")/redact.sh")"
 [[ "$CUT" == '{"m":"\nsk-abcdef…[redacted]"} KEYsk-abcdef…[redacted] k=sk-abcdef…[redacted]' ]] \
   && ok "a key after an escaped newline, a capital or a sign still is" || bad "keys left: '$CUT'"
+CUT="$(printf '%s\n' '\u001b[32msk-proj-abcdefghijkl' 'key%3dsk-proj-abcdefghijkl' '\u003csk-proj-abcdefghijkl\u003e' | bash "$(dirname "$DRIVER")/redact.sh")"
+[[ "$CUT" == $'\\u001b[32msk-proj…[redacted]\nkey%3dsk-proj…[redacted]\n\\u003csk-proj…[redacted]\\u003e' ]] \
+  && ok "a key after a color code or an encoded sign is too" || bad "keys left after an escape: '$CUT'"
 rm -rf "$SD"
 SLOWBIN2="$T/slowbin2"; mkdir -p "$SLOWBIN2"
 printf '#!/usr/bin/env bash\ntrap "kill %%1 2>/dev/null; exit 143" TERM\nsleep 60 &\nwait %%1\n' > "$SLOWBIN2/codex"
