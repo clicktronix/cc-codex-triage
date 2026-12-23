@@ -7,11 +7,15 @@ import sys
 import time
 
 
+# macOS answers EPERM, not ESRCH, for a group whose remaining members are zombies.
+NOTHING_LEFT = (ProcessLookupError, PermissionError)
+
+
 def stop_group(process):
     def send(signum):
         try:
             os.killpg(process.pid, signum)
-        except ProcessLookupError:
+        except NOTHING_LEFT:
             pass
 
     send(signal.SIGTERM)
@@ -20,7 +24,7 @@ def stop_group(process):
         process.poll()
         try:
             os.killpg(process.pid, 0)
-        except ProcessLookupError:
+        except NOTHING_LEFT:
             return
         time.sleep(0.05)
     send(signal.SIGKILL)

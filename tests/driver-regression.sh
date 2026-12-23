@@ -651,6 +651,16 @@ SLOWISH="$T/slowish"; mkdir -p "$SLOWISH"
 printf '#!/usr/bin/env bash\nsleep 4\nexec "%s" "$@"\n' "$(command -v codex)" > "$SLOWISH/codex"; chmod +x "$SLOWISH/codex"
 OUT="$(cd "$REPO" && PATH="$SLOWISH:$PATH" CC_DISPATCH_WAIT=1 bash "$DISPATCH" d-bg --background <<< "hi" 2>"$T/derr")"; rc=$?
 [[ "$rc" -eq 0 && "$OUT" == "FAKE_REPLY" ]] && ok "--background waits past the foreground window and returns the reply" || bad "background rc=$rc out='$OUT' $(tail -2 "$T/derr")"
+echo "== a leftover child that cannot be signalled does not lose the reply =="
+python3 - "$(dirname "$DRIVER")/process-group.py" <<'PY' && ok "the reviewer's own exit status survives the cleanup" || bad "process-group lost the exit status to a cleanup error"
+import os, runpy, sys
+module = runpy.run_path(sys.argv[1])
+def zombies_only(pid, signum):
+    raise PermissionError(1, 'Operation not permitted')
+os.killpg = zombies_only
+sys.argv = ['process-group.py', 'sh', '-c', 'exit 3']
+sys.exit(0 if module['main']() == 3 else 1)
+PY
 echo "== diagnostics cut inside a character still print =="
 CUT="$(printf 'token=abcdefghijklmnop \342\206\222 end' | tail -c 5 | LC_ALL=en_US.UTF-8 bash "$(dirname "$DRIVER")/redact.sh" 2>&1)"; rc=$?
 [[ "$rc" -eq 0 && "$CUT" == *end ]] && ok "redact.sh survives a tail that starts inside a character" || bad "redact rc=$rc out='$CUT'"
