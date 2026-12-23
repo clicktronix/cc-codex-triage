@@ -19,7 +19,7 @@ with its generated footer in place of the advisory verdict line, as required-rev
 - `ux`: review loading, empty and error states, responsive layout, keyboard and
   focus behavior, accessibility, validation feedback, and hydration issues.
 - `quick`: report only obvious blockers visible in a short smoke review, each with
-  file:line. It is exempt from the contract's sibling-site search and from its
+  file:line. It is exempt from the contract's sibling-site and existing-implementation searches and from its
   completeness demand ("every blocking finding"); say that the review was not exhaustive.
 
 For every review lens, add:
@@ -29,8 +29,8 @@ Report findings only. Cite file:line and explain impact and the smallest fix.
 Do not edit files. Search immediate sibling sites when one instance reveals a
 shared problem class.
 A finding is blocking only when it breaks an acceptance criterion of the spec or a
-rule of the repository, or is a defect with a concrete failure scenario (input or
-state -> wrong result). Wording, style, naming and hardening beyond the spec are
+rule of the repository, is a defect with a concrete failure scenario (input or
+state -> wrong result), or duplicates an existing mechanism that covers the need. Wording, style, naming and hardening beyond the spec are
 COMMENT, never REQUEST_CHANGES. REQUEST_CHANGES lists every blocking finding with
 file:line.
 On follow-up rounds, first re-check the earlier findings, then review the change
@@ -41,8 +41,8 @@ which mechanism it sits in. When a mechanism yields blocking findings for the se
 row, name the simpler design that removes the whole class instead of one more patch.
 On the first round, for every helper, protocol, key or token, retry, cache, parser or data access
 the change adds, look for how this repository or a dependency it already has does the same job,
-neighbouring modules included. Cite the existing one by file:line. A home-made duplicate is
-blocking when the existing one covers the need: later rounds would polish code that should go.
+neighbouring modules included. Cite the existing one by file:line. A home-made duplicate blocks now,
+since later rounds would polish code that should go, unless the repository says the copy is deliberate.
 Honour applicable AGENTS.md/CLAUDE.md, their imports and scoped rules. Check the
 spec and affected consumers across file/repository boundaries. Reuse the supplied test evidence. You may run one targeted test when
 a claim depends on it; never run the full suite, e2e, builds or containers — name

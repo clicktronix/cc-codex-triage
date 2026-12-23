@@ -654,6 +654,8 @@ OUT="$(cd "$REPO" && PATH="$SLOWISH:$PATH" CC_DISPATCH_WAIT=1 bash "$DISPATCH" d
 echo "== diagnostics cut inside a character still print =="
 CUT="$(printf 'token=abcdefghijklmnop \342\206\222 end' | tail -c 5 | LC_ALL=en_US.UTF-8 bash "$(dirname "$DRIVER")/redact.sh" 2>&1)"; rc=$?
 [[ "$rc" -eq 0 && "$CUT" == *end ]] && ok "redact.sh survives a tail that starts inside a character" || bad "redact rc=$rc out='$CUT'"
+CUT="$(printf '\222 token=abcdefghijklmnop sk-abcdefghijkl\342\200\224x' | bash "$(dirname "$DRIVER")/redact.sh")"
+[[ "$CUT" == *"token=[redacted]"* && "$CUT" == *"$(printf '[redacted]\342\200\224x')" ]] && ok "it still masks what follows, and leaves the next character whole" || bad "redact after a cut: '$CUT'"
 rm -rf "$SD"
 SLOWBIN2="$T/slowbin2"; mkdir -p "$SLOWBIN2"
 printf '#!/usr/bin/env bash\ntrap "kill %%1 2>/dev/null; exit 143" TERM\nsleep 60 &\nwait %%1\n' > "$SLOWBIN2/codex"

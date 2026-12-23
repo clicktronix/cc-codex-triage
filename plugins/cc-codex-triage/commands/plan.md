@@ -14,7 +14,7 @@ optional comments remain, or the round cap is reached.
 1. Parse leading flags. The default thread comes from
    `${CLAUDE_PLUGIN_ROOT}/scripts/thread-name.sh plan`; default lens is
    `stress-test`; default cap is 5. Iteration, `--once`, `--oneshot` and `--background`
-   follow the skill's owner-call rules. Set `ONESHOT=1` if `--oneshot` was passed (it skips the advisory guard below and makes the call ephemeral); otherwise leave `ONESHOT` empty. A clearly different artifact needs a new thread.
+   follow the skill's owner-call rules. Set `ONESHOT=1` if `--oneshot` was passed (it skips the advisory guard below and makes the call ephemeral); otherwise leave `ONESHOT` empty. Set `BACKGROUND=1` for `--background` and run the recipe as a background Bash task. A clearly different artifact needs a new thread.
 
 2. On the initial dispatch, read the selected plan focus and output contract from
    `${CLAUDE_PLUGIN_ROOT}/skills/codex-triage/references/review-lenses.md` and
@@ -25,7 +25,7 @@ optional comments remain, or the round cap is reached.
 
    ```bash
    [[ -n "$ONESHOT" ]] || "${CLAUDE_PLUGIN_ROOT}/scripts/review-state.sh" advisory-check "$THREAD" || exit $?
-   "${CLAUDE_PLUGIN_ROOT}/scripts/dispatch.sh" "$THREAD" ${ONESHOT:+--oneshot} \
+   "${CLAUDE_PLUGIN_ROOT}/scripts/dispatch.sh" "$THREAD" ${ONESHOT:+--oneshot} ${BACKGROUND:+--background} \
      ${TOPIC:+--topic "$TOPIC"} ${MODEL:+--model "$MODEL"} ${EFFORT:+--effort "$EFFORT"} <<< "$PROMPT"
    ```
 

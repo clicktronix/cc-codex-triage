@@ -38,12 +38,13 @@ APPROVE loop or delivery marker.
    ```
 
 3. Dispatch using the existing wrapper. The recipe requests live search on every call;
-   the provider decides tool availability.
+   the provider decides tool availability. For `--background` set `BACKGROUND=1` and run it as a
+   background Bash task.
 
    ```bash
    THREAD="${THREAD:-$("${CLAUDE_PLUGIN_ROOT}/scripts/thread-name.sh" research)}"
    "${CLAUDE_PLUGIN_ROOT}/scripts/review-state.sh" advisory-check "$THREAD" || exit $?
-   "${CLAUDE_PLUGIN_ROOT}/scripts/dispatch.sh" "$THREAD" --read-only --search \
+   "${CLAUDE_PLUGIN_ROOT}/scripts/dispatch.sh" "$THREAD" --read-only --search ${BACKGROUND:+--background} \
      ${MODEL:+--model "$MODEL"} ${EFFORT:+--effort "$EFFORT"} <<< "$PROMPT"
    ```
 

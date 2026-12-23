@@ -48,11 +48,11 @@ case "$WAIT" in ''|*[!0-9]*) WAIT=540 ;; esac
 # review-branch` made this watch a thread called "gpt-5-codex" while the driver
 # correctly dispatched to review-branch — the handshake succeeded and the
 # watcher then polled a thread that does not exist.
-THREAD=""; ONESHOT=false; skip_next=false; ARGS=()
+THREAD=""; ONESHOT=false; BACKGROUND=false; skip_next=false; ARGS=()
 for a in "$@"; do
   if $skip_next; then skip_next=false; ARGS+=("$a"); continue; fi
   case "$a" in
-    --background) WAIT="${CC_DETACH_WATCH_TIMEOUT:-2700}"; continue ;;   # ours: the driver never sees it
+    --background) BACKGROUND=true; WAIT="${CC_DETACH_WATCH_TIMEOUT:-2700}"; continue ;;   # ours: the driver never sees it
     --oneshot) ONESHOT=true ;;
     --detach)  ;;                                  # we add it ourselves
     --model|--effort|--schema|--topic) skip_next=true ;;
@@ -62,7 +62,7 @@ for a in "$@"; do
   ARGS+=("$a")
 done
 set -- ${ARGS[@]+"${ARGS[@]}"}
-[ -n "$THREAD" ] || { echo "usage: dispatch.sh <thread> [driver flags...]" >&2; exit 1; }
+[ -n "$THREAD" ] || { echo "usage: dispatch.sh <thread> [--background] [driver flags...]" >&2; exit 1; }
 
 PROMPT="$(cat)"
 
@@ -101,6 +101,6 @@ if [ "$wrc" -eq 20 ]; then
   echo "dispatch.sh: still running after ${WAIT}s — the worker is UNAFFECTED. Deliver it with:" >&2
   printf '  "%s/dispatch.sh" --watch %s %s %s     (as a background task)\n' \
     "$SELF_DIR" "$THREAD" "$PID" "$OFF" >&2
-  echo "A dispatch that is itself a background task waits for its reply with --background." >&2
+  $BACKGROUND || echo "A dispatch that is itself a background task waits for its reply with --background." >&2
 fi
 exit "$wrc"

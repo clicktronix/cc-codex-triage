@@ -211,6 +211,10 @@ grep -Eq 'run_in_background: *true' "$REVIEW_COMMAND" \
 grep -qF '${CLAUDE_PLUGIN_ROOT}/skills/codex-triage/references/review-lenses.md' "$REVIEW_COMMAND" \
   && ok \
   || bad "commands/review.md must resolve its lens reference from CLAUDE_PLUGIN_ROOT"
+for f in "$ROOT"/plugins/cc-codex-triage/commands/*.md; do
+  sed -n 's/^argument-hint://p' "$f" | grep -qF -- '--background' || continue
+  grep -qF '${BACKGROUND:+--background}' "$f" && ok || bad "${f##*/} offers --background and must forward it to dispatch.sh"
+done
 REQUIRED_PROTOCOL="$ROOT/plugins/cc-codex-triage/skills/codex-triage/references/required-review.md"
 grep -qF 'references/required-review.md' "$REVIEW_COMMAND" && ok || bad "review must route required mode to its protocol"
 grep -qF 'references/required-review.md' "$ROOT/plugins/cc-codex-triage/commands/reply.md" && ok || bad "reply must route required threads to the same protocol"

@@ -49,7 +49,8 @@ and only `/thread-new` starts a new contract.
    dispatching when they differ; the claim stays live. `record` reads both again in the logged
    prompt, so a round dispatched without them ends as `STALE (prompt_scope_mismatch)`.
 
-   Between them put the intent, the full base-to-candidate scope and the chosen lens. The
+   Between them put the intent, the full base-to-candidate scope and the chosen lens. A closing or
+   integration round takes its scope from its header line instead. The
    footer is the round's only verdict instruction, on the first round and on every resumed one.
 
 3. Dispatch with mutation detection enabled:
@@ -58,7 +59,8 @@ and only `/thread-new` starts a new contract.
    "${CLAUDE_PLUGIN_ROOT}/scripts/dispatch.sh" "$THREAD" --strict <<< "$PROMPT"
    ```
 
-   Append `--model` / `--effort` only when supplied.
+   Append `--model` / `--effort` only when supplied. To keep working in another worktree meanwhile,
+   run it as a background Bash task and add `--background`; leave the candidate as it is until `record`.
 
    If the dispatch failed before writing a completed record, release the claim:
 
@@ -114,8 +116,10 @@ and only `/thread-new` starts a new contract.
 
 Fixes made after the last round of a set get one closing round, with no authorization: commit
 them and claim with `begin … --closing`. It reviews the changes since the last reviewed
-candidate, does not count as an attempt, and its `APPROVE` covers the candidate. An approval
-that a later commit outdated at the cap is re-earned the same way.
+candidate, the last one a round returned a verdict on, does not count as an attempt, and its
+`APPROVE` covers the candidate. A round that failed or went stale does not spend it. An approval
+that a later commit outdated at the cap is re-earned the same way, once: record its optional notes
+as follow-up work instead of fixing them.
 
 Past that, `CAP_REACHED` stops rounds and delivery. Return the terminal review state to the
 owner, report the missing approval once, and continue safe repairs. When the last rounds kept
@@ -131,6 +135,7 @@ Pass `--rounds N` (1 up to the pinned cap) when the user authorized a number of 
 authorized rounds on a cap of 5 run as attempts 4 and 5. Without it `renew` restarts the count
 at the whole pinned cap, so name that number when you ask. `renew` is accepted at
 `CAP_REACHED`, and for a used-up cap whose recorded approval no longer covers the candidate.
+Each renewed set has a closing round of its own, so name one round more than you ask for.
 Ask the user before each renewal. From the second renewal, pass `--by owner` or
 `--by 'owner: <authorization>'`. `/status` shows renewals and total rounds.
 A `begin` refused at the cap leaves a recorded approval in place. Reuse a decision already

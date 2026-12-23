@@ -26,8 +26,8 @@ Send intent, scope and test evidence per the skill's Prompt boundary.
   this invocation's first prompt, the one that carries the lens contract, and each later prompt
   that reports what changed. Another command's turn on the thread is not a round. When the log
   cannot show which prompts are this invocation's, tell the user the count is unknown.
-- `--required --base <ref> --spec <path>` selects the foreground exact-candidate
-  protocol. Reject `--required` combined with `--once`, `--oneshot` or `--background` before dispatch.
+- `--required --base <ref> --spec <path>` selects the exact-candidate
+  protocol. Reject `--required` combined with `--once` or `--oneshot` before dispatch.
 
 ## Advisory review
 

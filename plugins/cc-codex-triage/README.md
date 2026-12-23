@@ -108,7 +108,7 @@ them is a breaking change.
 | 13 | Candidate not clean, spec untracked or a symlink, no HEAD |
 | 14 | Prompt header or footer differs from the claim; nothing was dispatched |
 
-The usage line is one line on stderr and keeps `--integration`, `check <thread>`,
+The usage line is one line on stderr and keeps `--integration`, `--closing`, `check <thread>`,
 `footer <thread>` and `renew <thread> --by <who> [--rounds N]`.
 
 The approval marker is the only line `check` prints, with exit 0:
