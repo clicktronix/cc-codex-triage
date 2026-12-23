@@ -1617,11 +1617,11 @@ race_argv="$(tr '\0' '\n' < "$T/race-b.argv")"
 grep -qx 'sandbox=read-only' "$SD/race.profile" \
   && ok "the raced resume does not write the stale sandbox back" || bad "profile after race: $(cat "$SD/race.profile")"
 
-echo "== --oneshot skips the advisory guard of ask/plan and leaves a reserved thread untouched =="
-# Each command is driven through the script its own dispatch line names (ask calls the driver,
-# plan calls dispatch.sh), against a pending claim that dispatch.sh's preflight would refuse.
+echo "== --oneshot skips the advisory guard and leaves a reserved thread untouched =="
+# Each command is driven through the script its own dispatch line names (ask and thread call the
+# driver, plan and review dispatch.sh), against a pending claim that dispatch.sh's preflight would refuse.
 ROOT_PLUGIN="${DRIVER%/scripts/codex-thread.sh}"
-for cmd in ask plan review; do
+for cmd in ask plan review thread; do
   recipe="$(awk '/^```bash|^   ```bash/{body=1;next} body && /```/{exit} body' "$ROOT_PLUGIN/commands/$cmd.md")"
   rm -rf "$SD"; mkdir -p "$SD"
   printf 'status=PENDING\n' > "$SD/rsv.review-state"
