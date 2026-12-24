@@ -2,6 +2,17 @@
 
 All notable changes to this project are documented in this file.
 
+## [0.21.0](https://github.com/clicktronix/cc-codex-triage/compare/v0.20.1...v0.21.0) (2026-12-24)
+
+
+### ⚠ BREAKING CHANGES
+
+* **review:** add a closing round, keep a paid verdict and make the commands work in zsh ([#32](https://github.com/clicktronix/cc-codex-triage/issues/32))
+
+### Features
+
+* **review:** add a closing round, keep a paid verdict and make the commands work in zsh ([#32](https://github.com/clicktronix/cc-codex-triage/issues/32)) ([539beaa](https://github.com/clicktronix/cc-codex-triage/commit/539beaa5671d056731543c358f9080460951fcec))
+
 ## [0.20.1](https://github.com/clicktronix/cc-codex-triage/compare/v0.20.0...v0.20.1) (2026-12-10)
 
 
