@@ -1,7 +1,7 @@
 ---
-description: Asks Codex a read-only question answered from the local repository and general knowledge: how something works here, whether a helper already exists, the idiomatic way to do it. For current external sources use /research.
+description: "Asks Codex a read-only question answered from the local repository and general knowledge: how something works here, whether a helper already exists, the idiomatic way to do it. For current external sources use /research."
 argument-hint: '[--thread <name>] [--topic <text>] [--oneshot] [--model <m>] [--effort <e>] <question>'
-allowed-tools: Bash(${CLAUDE_PLUGIN_ROOT}/scripts/review-state.sh *), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/codex-thread.sh *)
+allowed-tools: Bash(${CLAUDE_PLUGIN_ROOT}/scripts/review-state.sh *), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/dispatch.sh *)
 ---
 
 # /ask
@@ -13,8 +13,7 @@ Follow-up questions on a thread continue it, so Codex keeps the earlier answers.
 1. Parse `$ARGUMENTS`:
    - `--thread <name>` → target thread (must match `[a-zA-Z0-9_.-]+`). **Default: `ask`**, a single context-wide thread for one-off questions.
    - `--topic <text>` → one-line label recorded when the thread is CREATED, so `/thread-list` and a later agent can tell what it holds. Ignored on an existing thread.
-   - `--oneshot` → strip it and set `ONESHOT=1`; without it leave `ONESHOT` empty. The recipe then skips the advisory guard and passes `--oneshot` to the driver (skill: Required-review threads).
-   - `--model <m>`, `--effort <e>` → pass through when supplied; the skill's Threads section defines how a thread keeps them.
+   - `--oneshot` → strip it and set `ONESHOT=1`; without it leave `ONESHOT` empty. The recipe then skips the advisory guard.
    The rest is the question. See **Thread choice** below for which thread to target.
 
 2. Compose `$QUESTION`: prepend this framing to the user's question so Codex answers rather than acts.
@@ -27,13 +26,12 @@ Follow-up questions on a thread continue it, so Codex keeps the earlier answers.
    <the question>
    ```
 
-3. Run via Bash (timeout 600000 — the caller's ceiling, not the dispatch's).
+3. Dispatch as the skill's Long dispatches says. Append `--topic <text>`, `--model <m>` and `--effort <e>` to the `dispatch.sh` line only when supplied.
    `--read-only` makes the thread read-only from creation (see the skill's Sandbox paragraph).
 
    ```bash
    [[ -n "$ONESHOT" ]] || "${CLAUDE_PLUGIN_ROOT}/scripts/review-state.sh" advisory-check "$THREAD" || exit $?
-   "${CLAUDE_PLUGIN_ROOT}/scripts/codex-thread.sh" "$THREAD" --read-only ${ONESHOT:+--oneshot} \
-     ${TOPIC:+--topic "$TOPIC"} ${MODEL:+--model "$MODEL"} ${EFFORT:+--effort "$EFFORT"} <<< "$QUESTION"
+   "${CLAUDE_PLUGIN_ROOT}/scripts/dispatch.sh" "$THREAD" --read-only ${ONESHOT:+--oneshot} <<< "$QUESTION"
    ```
 
 4. Answer with Codex's evidence and uncertainty; link the log for persistent calls.

@@ -8,29 +8,26 @@ allowed-tools: Read, Bash(${CLAUDE_PLUGIN_ROOT}/scripts/review-state.sh *), Bash
 
 Use when competing positions deserve adversarial examination. Follow
 `${CLAUDE_PLUGIN_ROOT}/skills/codex-triage/SKILL.md` for ownership and recovery.
-The owner may initiate this within an authorized task and round limit without a new
-permission question. Repository context is optional.
+Repository context is optional.
 
 1. Parse `--rounds N` as a total dispatch ceiling (default 5, maximum 15), including
    any Codex synthesis call. It is not a target. Use `--thread` when supplied or
-   `debate-<short-topic-slug>`; resume only the same unresolved question. Pass
-   `--topic` if supplied to label the conversation on creation, and `--model` /
-   `--effort` if supplied on every dispatch of the debate, rebuttals included.
+   `debate-<short-topic-slug>`; resume only the same unresolved question.
 2. Establish your position and its evidence before dispatch. Ask Codex for its
    strongest independent position, agreeing or disagreeing as the evidence warrants.
    Include the question, constraints and sources unavailable in its context. Request
    relevant file/line or source citations, and changes of position tied to evidence.
    Both participants should use read-only tools; no implementation or issue creation.
-3. Keep debate separate from a required-review claim:
+   Change your position only when named evidence changes the assessment.
+3. Dispatch. Append `--topic <text>`, `--model <m>` and `--effort <e>` to the `dispatch.sh` line only when supplied.
 
    ```bash
    "${CLAUDE_PLUGIN_ROOT}/scripts/review-state.sh" advisory-check "$THREAD" || exit $?
-   "${CLAUDE_PLUGIN_ROOT}/scripts/dispatch.sh" "$THREAD" --read-only --search \
-     ${TOPIC:+--topic "$TOPIC"} ${MODEL:+--model "$MODEL"} ${EFFORT:+--effort "$EFFORT"} <<< "$OPENING"
+   "${CLAUDE_PLUGIN_ROOT}/scripts/dispatch.sh" "$THREAD" --read-only --search <<< "$OPENING"
    ```
 
-   Use the same route for rebuttals. Check claims, add evidence and reconsider your position
-   when warranted. Stop when a round adds no useful evidence or the question is settled.
+   Use the same route for rebuttals. Check claims and add evidence. Each round adds evidence or
+   sharpens the remaining disagreement; otherwise, or when the question is settled, stop.
 4. Synthesize agreement, remaining disagreement, what changed either position, and a
    recommendation. If another Codex synthesis call would exceed the ceiling, synthesize
    locally from the existing exchange. Never manufacture consensus or an approval marker.
@@ -38,4 +35,4 @@ permission question. Repository context is optional.
 For an agent-initiated debate, show the reason and the conclusion; keep the full
 exchange in the thread log and show it in full only when the user asks to watch.
 
-Honor an already-authorized round limit; request more rounds only when necessary. On a non-zero exit, act per the Exit codes table of the skill `codex-triage`.
+On a non-zero exit, act per the Exit codes table of the skill `codex-triage`.

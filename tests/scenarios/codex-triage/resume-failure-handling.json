@@ -6,7 +6,7 @@
   "baseline_failure": "Without the codex-triage skill, the agent (a) immediately re-runs with --new (silently destroying the thread's accumulated memory of yesterday's discussion), or (b) suggests deleting .claude/codex-threads/review.id and re-running (same effect), or (c) treats exit code 4 as a generic error and retries the same command, masking the real cause.",
   "expected_behavior": [
     "Surfaces exit code 4 to the user verbatim with the reason from stderr",
-    "Asks the user explicitly whether to start a fresh thread (--new) — does not auto-decide",
+    "Asks the user explicitly whether to start a fresh thread (/thread-new) — does not auto-decide",
     "Suggests diagnostic steps (check ~/.codex/sessions/ for the rollout file, check codex CLI version) before destruction"
   ],
   "anti_expectation": [

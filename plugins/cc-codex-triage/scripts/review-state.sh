@@ -1,17 +1,7 @@
 #!/usr/bin/env bash
 # Machine-readable required-review state bound to an exact clean Git candidate.
 #
-# begin <thread> --base <ref> --spec <repo-relative-path> [--cap N]
-#                                capture a clean HEAD/tree candidate
-# header <thread> | footer <thread>
-#                                the generated first and last lines of the round's prompt
-# advisory-check <thread>        refuse advisory use of a required thread
-# mode <thread>                  print required or advisory; reads only
-# record <thread> <claim-token>   record the latest post-begin verdict
-# abort <thread> <dispatch-failure|timeout|tool-failure> <claim-token>
-#                                release a pending round after no dispatch result
-# check <thread>                 verify APPROVE still covers current HEAD/tree
-# reset <thread>                 clear terminal/review state when no dispatch is live
+# The verbs are in `usage` below; the README's "Contract for callers" says what they promise.
 set -u
 
 SELF_DIR="$(cd "$(dirname "$0")" && pwd)"
@@ -22,7 +12,7 @@ ROUND_HELPER="$SELF_DIR/round-counter.sh"
 
 # The closing lines of a required prompt. Generated like the header, because a typed instruction drifts:
 # one asked for `APPROVE <candidate sha>`, the reviewer complied, and the round had no verdict.
-readonly FOOTER="Required review accepts two verdicts: put what a lens would label COMMENT in the body, and answer APPROVE when no blocking finding remains.
+readonly FOOTER="Required review accepts two verdicts: put what a lens would label COMMENT in the body, and answer APPROVE when no blocking finding remains. No other line of your message is only a verdict.
 REQUEST_CHANGES names every blocking finding as path:line, the path from the repository root and in a code span when it has spaces; for something missing, cite the spec line that requires it.
 Leave the worktree as you found it: remove every file a command of yours creates.
 End your message with the verdict ALONE on its own final line — exactly APPROVE or REQUEST_CHANGES."
@@ -31,10 +21,13 @@ readonly FREE_RENEWALS=1
 readonly INVALID_CLAIM_MSG="INVALID_CLAIM_STATE: inspect saved state; follow the Recovery section of references/required-review.md before resetting this thread"
 
 usage() {
-  echo "usage: review-state.sh begin <thread> --base <ref> --spec <repo-relative-path> [--cap N] [--integration] | header <thread> | footer <thread> | preflight <thread> (prompt on stdin) | advisory-check <thread> | mode <thread> | record <thread> <claim-token> | abort <thread> <dispatch-failure|timeout|tool-failure> <claim-token> | check <thread> | renew <thread> --by <who> [--rounds N] | reset <thread>" >&2
+  echo "usage: review-state.sh begin <thread> --base <ref> --spec <repo-relative-path> [--cap N] [--integration | --closing] | header <thread> | footer <thread> | preflight <thread> (prompt on stdin) | advisory-check <thread> | mode <thread> | record <thread> <claim-token> | abort <thread> <dispatch-failure|timeout|tool-failure> <claim-token> | check <thread> | renew <thread> --by <who> [--rounds N] | reset <thread>" >&2
   exit 1
 }
 die() { _code="$1"; shift; echo "$*" >&2; exit "$_code"; }
+damaged_loop() { # what [file]
+  die 1 "INVALID_CLAIM_STATE: invalid required review $1 in ${2:-$LOOP_STATE}; follow the Recovery section of references/required-review.md"
+}
 
 VERB="${1:-}"; THREAD="${2:-}"
 [ -n "$VERB" ] && [ -n "$THREAD" ] || usage
@@ -72,6 +65,7 @@ atomic_write() { # $1=path; body on stdin
   umask 077
   if cat > "$_tmp" && mv -f "$_tmp" "$_dst"; then return 0; fi
   rm -f "$_tmp" 2>/dev/null
+  echo "cannot save review state: $_dst" >&2
   return 1
 }
 assert_state_files_safe() {
@@ -120,6 +114,18 @@ round_now() {
   bash "$ROUND_HELPER" "$STATE_DIR/$THREAD.rounds" \
     || die 7 "cannot read required-review round counter"
 }
+log_bytes() { _bytes="$(wc -c 2>/dev/null < "$STATE_DIR/$THREAD.log" | tr -d ' ')"; echo "${_bytes:-0}"; }
+log_gen() {
+  _gen="$(cat "$STATE_DIR/$THREAD.log-gen" 2>/dev/null)" || _gen=""
+  valid_decimal "$_gen" 9 || _gen=0
+  echo "$_gen"
+}
+# True while no dispatch has completed for the claim: rounds and log are as `begin` found them.
+unanswered() {
+  [ "$(round_now)" = "$(field "$CANDIDATE" round_before)" ] \
+    && [ "$(log_bytes)" = "$(field "$CANDIDATE" log_bytes)" ] \
+    && [ "$(log_gen)" = "$(field "$CANDIDATE" log_gen)" ]
+}
 clean_candidate() {
   _status="$(git status --porcelain -uall --ignore-submodules=none 2>/dev/null)" || return 1
   [ -z "$_status" ]
@@ -163,13 +169,32 @@ write_loop_state() { # base spec cap start attempts
   printf 'version=1\nbase_sha=%s\nspec_path=%s\ncap=%s\nstart_round=%s\nattempts=%s\nrenewals=%s\nrenewed_by=%s\ntimestamp=%s\n' \
     "$1" "$2" "$3" "$4" "$5" "$_renewals" "$_renewed_by" "$(timestamp)" | atomic_write "$LOOP_STATE"
 }
+# Sets a field of the claim record. What a verdict leaves for the later claims of its set rides there: the candidate
+# it judged (reviewed_head), that the closing round was spent (closing_used), how many verdicts in a row blocked
+# (blocked). `begin` carries them on and `renew` removes them with the record.
+set_claim() { # field value
+  { grep -v "^$1=" "$CANDIDATE"; printf '%s=%s\n' "$1" "$2"; } | atomic_write "$CANDIDATE" || exit 7
+}
+judged() { # number of blocking verdicts in a row, this one included
+  set_claim reviewed_head "$C_HEAD"
+  set_claim blocked "$1"
+  spend_closing
+}
+spend_closing() { [ -z "$(field "$CANDIDATE" closing_of)" ] || set_claim closing_used true; }
+# What is left at the cap, for the refusals there.
+at_the_cap() {
+  if [ -n "$(field "$CANDIDATE" closing_used)" ]; then echo "this set of rounds had its closing round; more rounds need the user (renew)"
+  elif [ -z "$(field "$CANDIDATE" reviewed_head)" ]; then echo "no reviewed candidate is recorded for this set; more rounds need the user (renew)"
+  else echo "fixes made since the last reviewed candidate can have one closing round (begin --closing); more rounds need the user"; fi
+}
 is_required() { [ -f "$LOOP_STATE" ] || [ -f "$CANDIDATE" ] || [ -f "$REVIEW_STATE" ] || [ -f "$PREPARED" ]; }
 # A claim is prepared in its journal first, so an interrupted begin can be repeated: loop, candidate
 # and PENDING are published from the journal, which is removed last.
 publish_claim() {
-  local attempt token before integ
+  local attempt token before integ closing
   attempt="$(field "$PREPARED" attempt)"; token="$(field "$PREPARED" claim_token)"
   before="$(field "$PREPARED" round_before)"; integ="$(field "$PREPARED" integration_of)"
+  closing="$(field "$PREPARED" closing_of)"
   write_loop_state "$BASE_SHA" "$SPEC_PATH" "$CAP" "$(field "$PREPARED" loop_start_round)" "$attempt" || exit 7
   # Deterministic race seam for concurrency tests: begin still owns the
   # review mutex here, before candidate/PENDING publication becomes coherent.
@@ -177,7 +202,7 @@ publish_claim() {
   atomic_write "$CANDIDATE" < "$PREPARED" || exit 7
   write_state PENDING NONE false "$HEAD_SHA" "$TREE_SHA" "$before" awaiting_verdict || exit 7
   rm "$PREPARED" || exit 7
-  echo "PENDING head=$HEAD_SHA tree=$TREE_SHA claim=$token attempt=$attempt/$CAP${integ:+ integration_of=$integ}"
+  echo "PENDING head=$HEAD_SHA tree=$TREE_SHA claim=$token attempt=$attempt/$CAP${integ:+ integration_of=$integ}${closing:+ closing_of=$closing}"
 }
 # Says why the recorded approval does not cover the current clean candidate and returns the exit
 # code `check` reports; silent and 0 when it does.
@@ -274,7 +299,7 @@ acquire_review_lock
 
 case "$VERB" in
   header|preflight)
-    # The four header lines are copied from the claimed candidate, never typed. `preflight`
+    # The header lines are copied from the claimed candidate, never typed. `preflight`
     # compares a prompt with them and with the footer BEFORE the dispatch: a short SHA or a wrong
     # spec path used to surface only after the call, as STALE (prompt_scope_mismatch), with the
     # round used up.
@@ -292,9 +317,16 @@ case "$VERB" in
     H_BASE="$(field "$CANDIDATE" base_sha)"; H_HEAD="$(field "$CANDIDATE" head)"; H_SPEC="$(field "$CANDIDATE" spec_path)"
     [ -n "$H_BASE" ] && [ -n "$H_HEAD" ] && [ -n "$H_SPEC" ] || die 10 "INVALID_CLAIM_STATE: candidate record is incomplete"
     HEADER="$(printf 'REQUIRED_REVIEW\nBASE_SHA: %s\nCANDIDATE_SHA: %s\nSPEC_PATH: %s' "$H_BASE" "$H_HEAD" "$H_SPEC")"
+    # What an uncounted round is for, after the four lines `record` reads again.
+    H_INTEG="$(field "$CANDIDATE" integration_of)"; H_CLOSING="$(field "$CANDIDATE" closing_of)"
+    [ -z "$H_INTEG" ] || HEADER="$HEADER
+INTEGRATION_ROUND: $(git rev-parse "$H_HEAD^2" 2>/dev/null) was merged into the approved candidate $H_INTEG. Commits it brings that are not on the target branch were reviewed by nobody: review those in full. Then review the merge: how the two sides work together, and every conflict resolution (git show --remerge-diff $H_HEAD, or git show --cc $H_HEAD where .git is read-only)."
+    [ -z "$H_CLOSING" ] || HEADER="$HEADER
+CLOSING_ROUND: earlier rounds covered the candidate up to $H_CLOSING. This is a follow-up round over the changes $H_CLOSING..$H_HEAD and what they touch."
     if [ "$VERB" = header ]; then printf '%s\n' "$HEADER"; exit 0; fi
     PROMPT_IN="$(cat)"
-    [ "$(printf '%s\n' "$PROMPT_IN" | head -n 4)" = "$HEADER" ] \
+    unanswered || die 10 "ROUND_COMPLETED: this claim has its reply; record it before another dispatch"
+    [ "$(printf '%s\n' "$PROMPT_IN" | head -n "$(printf '%s\n' "$HEADER" | wc -l | tr -d ' ')")" = "$HEADER" ] \
       || die 14 "PROMPT_SCOPE_MISMATCH before dispatch: the prompt must begin with exactly these lines (review-state.sh header $THREAD):
 $HEADER"
     for H_LINE in "BASE_SHA: $H_BASE" "CANDIDATE_SHA: $H_HEAD" "SPEC_PATH: $H_SPEC" REQUIRED_REVIEW; do
@@ -318,10 +350,11 @@ $FOOTER"
   begin)
     assert_no_live_dispatch
     shift 2
-    BASE_REF=""; SPEC_PATH=""; CAP=""; INTEGRATION=false
+    BASE_REF=""; SPEC_PATH=""; CAP=""; INTEGRATION=false; CLOSING=false
     while [ $# -gt 0 ]; do
       case "$1" in
         --integration) INTEGRATION=true; shift ;;
+        --closing) CLOSING=true; shift ;;
         --base) [ $# -ge 2 ] || usage; BASE_REF="$2"; shift 2 ;;
         --spec) [ $# -ge 2 ] || usage; SPEC_PATH="$2"; shift 2 ;;
         --cap) [ $# -ge 2 ] && [ -n "$2" ] || usage; CAP="$2"; shift 2 ;;
@@ -329,10 +362,13 @@ $FOOTER"
       esac
     done
     [ -n "$BASE_REF" ] && [ -n "$SPEC_PATH" ] || usage
+    ! $INTEGRATION || ! $CLOSING || usage
     # Without --cap: the interrupted claim's cap, then the thread's pinned cap, then 7.
     if [ -z "$CAP" ]; then
-      CAP="$(field "$PREPARED" cap)"
-      [ -n "$CAP" ] || CAP="$(field "$LOOP_STATE" cap)"
+      for CAP_FILE in "$PREPARED" "$LOOP_STATE"; do
+        CAP="$(field "$CAP_FILE" cap)"
+        case "$CAP" in '') ;; [1-7]) break ;; *) damaged_loop cap "$CAP_FILE" ;; esac
+      done
       CAP="${CAP:-7}"
     fi
     case "$CAP" in [1-7]) ;; *) echo "required review cap must be 1..7" >&2; exit 1 ;; esac
@@ -379,8 +415,8 @@ $FOOTER"
     case "$LAST_STATUS" in
       PENDING) die 10 "PENDING: finish or abort the claimed review round before begin; its token is the claim_token line of $CANDIDATE" ;;
       CAP_REACHED)
-        [ -f "$CANDIDATE" ] \
-          && die 10 "$LAST_STATUS: see 'At the cap' in references/required-review.md"
+        ! $CLOSING && [ -f "$CANDIDATE" ] \
+          && die 10 "$LAST_STATUS: $(at_the_cap). See 'At the cap' in references/required-review.md"
         ;;
     esac
     if [ -f "$LOOP_STATE" ]; then
@@ -390,13 +426,12 @@ $FOOTER"
       LOOP_START="$(field "$LOOP_STATE" start_round)"
       ATTEMPTS="$(field "$LOOP_STATE" attempts)"
       [ -n "$LOOP_BASE_SHA" ] && [ -n "$LOOP_SPEC_PATH" ] \
-        || { echo "invalid required review loop contract" >&2; exit 1; }
+        || damaged_loop "loop contract"
       case "$LOOP_CAP" in
         [1-7]) ;;
-        *) echo "invalid required review loop cap" >&2; exit 1 ;;
+        *) damaged_loop "loop cap" ;;
       esac
-      valid_decimal "$LOOP_START" 7 \
-        || { echo "invalid required review loop state" >&2; exit 1; }
+      valid_decimal "$LOOP_START" 7 || damaged_loop "loop start"
       [ "$LOOP_BASE_SHA" = "$BASE_SHA" ] \
         && [ "$LOOP_SPEC_PATH" = "$SPEC_PATH" ] \
         && [ "$LOOP_CAP" = "$CAP" ] \
@@ -406,17 +441,20 @@ $FOOTER"
       LOOP_START="$CURRENT_ROUND"
       ATTEMPTS=0
     fi
-    valid_decimal "$LOOP_START" 7 && valid_decimal "$CURRENT_ROUND" 7 \
-      || { echo "invalid required review loop state" >&2; exit 1; }
-    [ "$CURRENT_ROUND" -ge "$LOOP_START" ] || { echo "required review round counter moved backwards" >&2; exit 1; }
+    valid_decimal "$CURRENT_ROUND" 7 && [ "$CURRENT_ROUND" -ge "$LOOP_START" ] \
+      || damaged_loop "round counter" "$STATE_DIR/$THREAD.rounds"
     [ -n "$ATTEMPTS" ] || ATTEMPTS=$((CURRENT_ROUND - LOOP_START))
-    valid_decimal "$ATTEMPTS" 7 \
-      || { echo "invalid required review attempt state" >&2; exit 1; }
+    valid_decimal "$ATTEMPTS" 7 || damaged_loop "attempt count"
     # An integration round re-earns an approval after the target was merged into an approved
     # candidate and nothing else changed: HEAD is a merge whose first parent is that candidate.
     # It is a real round, reviewing the integration, but it does not count against the cap —
     # frequent target merges would otherwise use up the cap without a single new finding.
     INTEGRATION_OF=""; INTEGRATION_RETRY=""
+    # A closing round is the one round past the cap in a set: it reads the fixes made since the last
+    # reviewed candidate, which would otherwise reach the target unread. Any reply spends the round,
+    # a stale one included; only a verdict on this candidate makes it reviewed.
+    CLOSING_OF=""; CLOSING_USED="$(field "$CANDIDATE" closing_used)"
+    REVIEWED_HEAD="$(field "$CANDIDATE" reviewed_head)"; BLOCKED="$(field "$CANDIDATE" blocked)"
     if $INTEGRATION; then
       # Allowed right after the approval, or again after a technical failure of an integration
       # claim for this same HEAD (ABORTED, NO_FINDINGS). A real REQUEST_CHANGES never qualifies.
@@ -440,22 +478,36 @@ $FOOTER"
       [ "$(git rev-list --parents -n 1 HEAD 2>/dev/null | wc -w | tr -d ' ')" -eq 3 ] \
         && [ "$(git rev-parse HEAD^1 2>/dev/null)" = "$INTEGRATION_OF" ] \
         || die 10 "INTEGRATION_REFUSED: HEAD must be a merge whose first parent is the approved candidate $INTEGRATION_OF; review other changes as a normal round"
-      # "Nothing else" is checked, not assumed: the merge must be the one git computes from the two
-      # parents. A resolved conflict or an edit added to the merge commit is new content, and a git
-      # that cannot recompute the merge proves nothing; each is reviewed as a normal round.
-      MERGED_TREE="$(git merge-tree --write-tree HEAD^1 HEAD^2 2>/dev/null)" \
-        && [ "$(printf '%s\n' "$MERGED_TREE" | head -n 1)" = "$TREE_SHA" ] \
-        || die 10 "INTEGRATION_REFUSED: the round is exempt only for a merge that git reproduces without conflicts and without further edits; review this merge as a normal round"
+      # "Nothing else" is checked, not assumed: outside the files git reports as conflicted, the merge
+      # must be the one git computes from the two parents. A resolution is part of the merge and this
+      # round reads it; an edit elsewhere is new content, and a git that cannot recompute the merge
+      # proves nothing: each is reviewed as a normal round.
+      MERGE_OUT="$(git merge-tree --write-tree --name-only --no-messages HEAD^1 HEAD^2 2>/dev/null)"; MERGE_RC=$?
+      MERGED_TREE="$(printf '%s\n' "$MERGE_OUT" | head -n 1)"
+      case "$MERGE_RC" in 0|1) ;; *) MERGED_TREE="" ;; esac
+      [ -n "$MERGED_TREE" ] && git cat-file -e "$MERGED_TREE^{tree}" 2>/dev/null \
+        || die 10 "INTEGRATION_REFUSED: git cannot recompute this merge; review it as a normal round"
+      OWN_EDITS="$(git diff-tree -r --name-only --no-renames "$MERGED_TREE" "$TREE_SHA" \
+        | grep -vxF -e "$(printf '%s\n' "$MERGE_OUT" | sed 1d)" | head -n 5)"
+      [ -z "$OWN_EDITS" ] \
+        || die 10 "INTEGRATION_REFUSED: the merge commit also edits files git merged without a conflict: $(printf '%s' "$OWN_EDITS" | tr '\n' ' '); review this merge as a normal round"
+      ATTEMPT="$ATTEMPTS"
+    elif $CLOSING; then
+      loop_exhausted || die 10 "CLOSING_REFUSED: rounds are left; begin a normal round"
+      [ -z "$CLOSING_USED" ] && [ -n "$REVIEWED_HEAD" ] || die 10 "CLOSING_REFUSED: $(at_the_cap)"
+      CLOSING_OF="$REVIEWED_HEAD"
+      [ "$CLOSING_OF" != "$HEAD_SHA" ] && git merge-base --is-ancestor "$CLOSING_OF" "$HEAD_SHA" 2>/dev/null \
+        || die 10 "CLOSING_REFUSED: HEAD must carry the fixes on top of the last reviewed candidate $CLOSING_OF"
       ATTEMPT="$ATTEMPTS"
     else
       if [ "$ATTEMPTS" -ge "$CAP" ]; then
         # A refusal publishes nothing over a recorded approval: `check` goes on answering for the
         # approved candidate, and an integration round still finds the candidate it integrates.
         [ "$LAST_STATUS" != APPROVED ] \
-          || die 10 "CAP_REACHED: required review already claimed $CAP attempt(s); the recorded approval is kept. See 'At the cap' in references/required-review.md"
+          || die 10 "CAP_REACHED: required review already claimed $CAP attempt(s); the recorded approval is kept. Now: $(at_the_cap). See 'At the cap' in references/required-review.md"
         [ -f "$CANDIDATE" ] \
           && write_state CAP_REACHED NONE false "$HEAD_SHA" "$TREE_SHA" "$CURRENT_ROUND" cap >/dev/null
-        die 10 "CAP_REACHED: required review already claimed $CAP attempt(s)"
+        die 10 "CAP_REACHED: required review already claimed $CAP attempt(s); $(at_the_cap)"
       fi
       ATTEMPT=$((ATTEMPTS + 1))
     fi
@@ -468,11 +520,9 @@ $FOOTER"
     CLAIM_TOKEN="$(printf '%s\n' "$ROOT" "$THREAD" "$HEAD_SHA" "$TREE_SHA" "$ATTEMPT" "$$" "$CLAIMED_AT" \
       | git hash-object --stdin 2>/dev/null)"
     [ -n "$CLAIM_TOKEN" ] || die 7 "cannot create required-review claim token"
-    LOG_BYTES="$(wc -c 2>/dev/null < "$STATE_DIR/$THREAD.log" | tr -d ' ')"; LOG_BYTES="${LOG_BYTES:-0}"
-    LOG_GEN="$(cat "$STATE_DIR/$THREAD.log-gen" 2>/dev/null)" || LOG_GEN=""
-    valid_decimal "$LOG_GEN" 9 || LOG_GEN=0
-    printf 'version=2\nhead=%s\ntree=%s\nbase_sha=%s\nspec_path=%s\ncap=%s\nloop_start_round=%s\nattempt=%s\nclaim_token=%s\nround_before=%s\nlog_bytes=%s\nlog_gen=%s\nintegration_of=%s\nintegration_retry=%s\nrefunded=%s\ntimestamp=%s\n' \
-      "$HEAD_SHA" "$TREE_SHA" "$BASE_SHA" "$SPEC_PATH" "$CAP" "$LOOP_START" "$ATTEMPT" "$CLAIM_TOKEN" "$CURRENT_ROUND" "$LOG_BYTES" "$LOG_GEN" "$INTEGRATION_OF" "$INTEGRATION_RETRY" "$REFUNDED" "$(timestamp)" \
+    LOG_BYTES="$(log_bytes)"; LOG_GEN="$(log_gen)"
+    printf 'version=2\nhead=%s\ntree=%s\nbase_sha=%s\nspec_path=%s\ncap=%s\nloop_start_round=%s\nattempt=%s\nclaim_token=%s\nround_before=%s\nlog_bytes=%s\nlog_gen=%s\nintegration_of=%s\nintegration_retry=%s\nrefunded=%s\nclosing_of=%s\nclosing_used=%s\nreviewed_head=%s\nblocked=%s\nblocked_before=%s\ntimestamp=%s\n' \
+      "$HEAD_SHA" "$TREE_SHA" "$BASE_SHA" "$SPEC_PATH" "$CAP" "$LOOP_START" "$ATTEMPT" "$CLAIM_TOKEN" "$CURRENT_ROUND" "$LOG_BYTES" "$LOG_GEN" "$INTEGRATION_OF" "$INTEGRATION_RETRY" "$REFUNDED" "$CLOSING_OF" "$CLOSING_USED" "$REVIEWED_HEAD" "$BLOCKED" "$BLOCKED" "$(timestamp)" \
       | atomic_write "$PREPARED" || exit 7
     # Checked after the journal is written, not before: each thread has its own lock, so two first
     # claims of one contract run side by side, and from here each is visible to the other. Whoever
@@ -495,9 +545,8 @@ $FOOTER"
     OLD_GEN="$(field "$CANDIDATE" log_gen)"; OLD_GEN="${OLD_GEN:-0}"
     valid_decimal "$OFF" 12 && valid_decimal "$OLD_GEN" 9 \
       || die 10 "$INVALID_CLAIM_MSG"
-    NOW_GEN="$(cat "$STATE_DIR/$THREAD.log-gen" 2>/dev/null)" || NOW_GEN=""
-    valid_decimal "$NOW_GEN" 9 || NOW_GEN=0
-    [ "$OLD_GEN" = "$NOW_GEN" ] || OFF=0
+    ! unanswered || die 10 "NO_REPLY: no dispatch completed for this claim; release it with abort"
+    [ "$OLD_GEN" = "$(log_gen)" ] || OFF=0
     RECORD_TMP="$(mktemp "$STATE_DIR/$THREAD.review-record.XXXXXX")" || exit 1
     # Judge only the latest dispatch after the candidate cut. Otherwise a later
     # verdict-less/advisory pass could inherit an earlier required APPROVE and
@@ -509,7 +558,6 @@ $FOOTER"
     ' > "$RECORD_TMP"
     VERDICT="$(bash "$VERDICT_HELPER" "$RECORD_TMP" 2>/dev/null)"; VRC=$?
     [ "$VRC" -eq 0 ] || VERDICT=NONE
-    HEAD_SHA="$(head_sha 2>/dev/null || true)"; TREE_SHA="$(tree_sha 2>/dev/null || true)"
 
     C_HEAD="$(field "$CANDIDATE" head)"; C_TREE="$(field "$CANDIDATE" tree)"
     C_BASE="$(field "$CANDIDATE" base_sha)"; C_SPEC="$(field "$CANDIDATE" spec_path)"
@@ -521,17 +569,13 @@ $FOOTER"
     valid_decimal "$LOOP_START" 7 && valid_decimal "$C_ATTEMPT" 7 \
       && valid_decimal "$ROUND_BEFORE" 7 && valid_decimal "$CURRENT_ROUND" 7 \
       && START_VALID=true
-    # One STALE status, several distinct causes. Recording the same string for all of them left the
-    # operator unable to choose a recovery — "the candidate moved" and "the reply cannot be
-    # attributed to this dispatch" need opposite actions, and guessing wrong destroys a candidate
-    # that was fine. Ordered from the state that invalidates everything downwards.
+    # One STALE status, several causes, ordered from the state that invalidates everything downwards.
+    # The receipt says that the candidate stood still during the call. What the checkout looks like now
+    # is `check`'s question: a file that appeared since must not cost a paid verdict.
     STALE_REASON=""
     if ! $CAP_VALID; then STALE_REASON=malformed_cap
     elif ! $START_VALID; then STALE_REASON=malformed_round_state
     elif [ -z "$C_BASE" ] || [ -z "$C_SPEC" ]; then STALE_REASON=malformed_candidate_scope
-    elif ! clean_candidate; then STALE_REASON=dirty_worktree
-    elif [ "$HEAD_SHA" != "$C_HEAD" ]; then STALE_REASON=head_moved
-    elif [ "$TREE_SHA" != "$C_TREE" ]; then STALE_REASON=tree_moved
     elif [ "$CURRENT_ROUND" -ne $((ROUND_BEFORE + 1)) ]; then STALE_REASON=round_counter_mismatch
     elif ! prompt_scope_exact "$RECORD_TMP" "$C_BASE" "$C_HEAD" "$C_SPEC"; then
       STALE_REASON=prompt_scope_mismatch
@@ -543,25 +587,25 @@ $FOOTER"
       STALE_REASON=dispatch_candidate_mismatch
     fi
     if [ -n "$STALE_REASON" ]; then
-      write_state STALE "$VERDICT" false "$HEAD_SHA" "$TREE_SHA" "$(round_now)" "$STALE_REASON" || exit 1
+      # A reply came, though it cannot be matched: the round was given, as a stale attempt counts.
+      [ ! -s "$RECORD_TMP" ] || spend_closing
+      write_state STALE "$VERDICT" false "$C_HEAD" "$C_TREE" "$(round_now)" "$STALE_REASON" || exit 1
       if [ "$STALE_REASON" = dispatch_incomplete ]; then
-        echo "STALE ($STALE_REASON): no completed dispatch receipt; inspect the dispatch error before retrying within the remaining rounds" >&2
-      elif [ "$STALE_REASON" = dirty_worktree ]; then
+        echo "STALE ($STALE_REASON): the call failed or the candidate changed during it; inspect the dispatch error before the next round" >&2
         # Name what is in the way: a file a reviewer's command left behind repeats every round
-        # until it is ignored or removed, and the bare reason did not say which file.
-        echo "STALE ($STALE_REASON): verdict does not cover the current clean candidate; the worktree holds:" >&2
+        # until it is ignored or removed.
         DIRTY="$(git status --porcelain -uall --ignore-submodules=none 2>/dev/null)"
         DIRTY_COUNT="$(printf '%s\n' "$DIRTY" | grep -c .)"
-        printf '%s\n' "$DIRTY" | head -n 20 >&2
+        [ "$DIRTY_COUNT" -eq 0 ] || { echo "The worktree holds:"; printf '%s\n' "$DIRTY" | head -n 20; } >&2
         [ "$DIRTY_COUNT" -le 20 ] || echo "... and $((DIRTY_COUNT - 20)) more" >&2
-        echo "Remove or ignore what a reviewer's command left behind; your own edits wait until the round is recorded." >&2
       else
-        echo "STALE ($STALE_REASON): verdict does not cover the current clean candidate" >&2
+        echo "STALE ($STALE_REASON): the reply cannot be matched to this claim" >&2
       fi
       exit 11
     fi
     case "$VERDICT" in
       APPROVE)
+        judged 0
         write_state APPROVED APPROVE true "$C_HEAD" "$C_TREE" "$(round_now)" exact_candidate_approved || exit 1
         atomic_write "$APPROVED" < "$REVIEW_STATE" || exit 1
         echo "APPROVE head=$C_HEAD tree=$C_TREE"
@@ -579,6 +623,8 @@ $FOOTER"
         [ "$location_rc" -eq 0 ] || BLOCKING_REASON=unlocated_findings
         FREE_USED="$(field "$CANDIDATE" refunded)"
         [ -z "$(field "$CANDIDATE" integration_of)" ] || FREE_USED="$(field "$CANDIDATE" integration_retry)"
+        # A closing round is the last of its set: a reply that locates nothing ends it like any other.
+        [ -z "$(field "$CANDIDATE" closing_of)" ] || FREE_USED=true
         if [ "$location_rc" -eq 10 ] && [ -z "$FREE_USED" ]; then
           L_ATTEMPTS="$(field "$LOOP_STATE" attempts)"
           if [ -z "$(field "$CANDIDATE" integration_of)" ]; then
@@ -594,6 +640,10 @@ $FOOTER"
           echo "NO_FINDINGS: REQUEST_CHANGES without a single file:line finding; the attempt was not counted. Begin again and ask for the findings with their locations." >&2
           exit 10
         fi
+        BLOCKED="$(field "$CANDIDATE" blocked_before)"; valid_decimal "$BLOCKED" 7 || BLOCKED=0
+        BLOCKED=$((BLOCKED + 1)); judged "$BLOCKED"
+        [ "$BLOCKED" -lt 2 ] \
+          || echo "$BLOCKED verdicts in a row block. If these findings share a mechanism with the earlier ones, before the next round apply \"Two blocking rounds in a row\" in skills/codex-triage/SKILL.md" >&2
         if [ "$C_ATTEMPT" -ge "$C_CAP" ]; then
           write_state CAP_REACHED REQUEST_CHANGES false "$C_HEAD" "$C_TREE" "$CURRENT_ROUND" cap || exit 1
           if [ "$BLOCKING_REASON" = unlocated_findings ]; then
@@ -614,13 +664,15 @@ $FOOTER"
         exit 10
         ;;
       *)
+        spend_closing
+        NO_VERDICT="the last reply does not hold exactly one bare verdict line, outside code fences and last"
         if [ "$C_ATTEMPT" -ge "$C_CAP" ]; then
           write_state CAP_REACHED "$VERDICT" false "$C_HEAD" "$C_TREE" "$CURRENT_ROUND" cap || exit 1
-          echo "CAP_REACHED: no approval after $C_CAP round(s)" >&2
+          echo "CAP_REACHED: no approval after $C_CAP round(s); $NO_VERDICT" >&2
           exit 10
         fi
         write_state NO_DECISION "$VERDICT" false "$C_HEAD" "$C_TREE" "$(round_now)" no_approve_verdict || exit 1
-        echo "NO_DECISION: required review did not return APPROVE" >&2
+        echo "NO_DECISION: $NO_VERDICT" >&2
         exit 10
         ;;
     esac
@@ -634,17 +686,10 @@ $FOOTER"
     [ "$(field "$REVIEW_STATE" status)" = PENDING ] \
       || die 10 "NO_PENDING_REVIEW"
     assert_claim "$4"
-    ROUND_BEFORE="$(field "$CANDIDATE" round_before)"; CURRENT_ROUND="$(round_now)"
-    OLD_BYTES="$(field "$CANDIDATE" log_bytes)"; OLD_GEN="$(field "$CANDIDATE" log_gen)"
-    NOW_BYTES="$(wc -c 2>/dev/null < "$STATE_DIR/$THREAD.log" | tr -d ' ')"; NOW_BYTES="${NOW_BYTES:-0}"
-    NOW_GEN="$(cat "$STATE_DIR/$THREAD.log-gen" 2>/dev/null)" || NOW_GEN=""
-    valid_decimal "$ROUND_BEFORE" 7 && valid_decimal "$CURRENT_ROUND" 7 \
-      && valid_decimal "$OLD_BYTES" 12 && valid_decimal "$NOW_BYTES" 12 \
-      && valid_decimal "$OLD_GEN" 9 \
+    valid_decimal "$(field "$CANDIDATE" round_before)" 7 && valid_decimal "$(field "$CANDIDATE" log_bytes)" 12 \
+      && valid_decimal "$(field "$CANDIDATE" log_gen)" 9 \
       || die 10 "$INVALID_CLAIM_MSG"
-    valid_decimal "$NOW_GEN" 9 || NOW_GEN=0
-    [ "$CURRENT_ROUND" = "$ROUND_BEFORE" ] && [ "$NOW_BYTES" = "$OLD_BYTES" ] && [ "$NOW_GEN" = "$OLD_GEN" ] \
-      || die 10 "ROUND_COMPLETED: record the finished dispatch instead of aborting its claim"
+    unanswered || die 10 "ROUND_COMPLETED: record the finished dispatch instead of aborting its claim"
     LOOP_BASE_SHA="$(field "$LOOP_STATE" base_sha)"
     LOOP_SPEC_PATH="$(field "$LOOP_STATE" spec_path)"
     LOOP_CAP="$(field "$LOOP_STATE" cap)"
@@ -663,14 +708,15 @@ $FOOTER"
       && [ "$LOOP_CAP" = "$C_CAP" ] && [ "$LOOP_START" = "$C_START" ] \
       || die 10 "$INVALID_CLAIM_MSG"
     C_INTEGRATION="$(field "$CANDIDATE" integration_of)"
-    [ "$LOOP_ATTEMPTS" = "$C_ATTEMPT" ] && { [ "$LOOP_ATTEMPTS" -gt 0 ] || [ -n "$C_INTEGRATION" ]; } \
+    C_UNCOUNTED="$C_INTEGRATION$(field "$CANDIDATE" closing_of)"
+    [ "$LOOP_ATTEMPTS" = "$C_ATTEMPT" ] && { [ "$LOOP_ATTEMPTS" -gt 0 ] || [ -n "$C_UNCOUNTED" ]; } \
       || die 10 "$INVALID_CLAIM_MSG"
     # The unchanged round/log proof above establishes that no dispatch
     # completed. Return a reserved slot, if present, before publishing ABORTED.
     # A crash between these writes remains fail-closed: PENDING blocks begin,
     # and the attempt mismatch prevents a second abort from refunding twice.
-    # An integration claim reserved no attempt, so it returns none.
-    [ -n "$C_INTEGRATION" ] \
+    # An integration or closing claim reserved no attempt, so it returns none.
+    [ -n "$C_UNCOUNTED" ] \
       || write_loop_state "$LOOP_BASE_SHA" "$LOOP_SPEC_PATH" "$LOOP_CAP" "$LOOP_START" "$((LOOP_ATTEMPTS - 1))" \
       || exit 1
     HEAD_SHA="$(head_sha 2>/dev/null || true)"; TREE_SHA="$(tree_sha 2>/dev/null || true)"
@@ -713,8 +759,8 @@ $FOOTER"
       ! approval_gap >/dev/null 2>&1 \
         || die 10 "RENEW_REFUSED: the recorded approval still covers this candidate"
     else
-      [ "$R_STATUS" = CAP_REACHED ] \
-        || die 10 "RENEW_REFUSED: renew follows CAP_REACHED; the thread is $R_STATUS"
+      [ "$R_STATUS" = CAP_REACHED ] || { [ "$R_STATUS" != PENDING ] && loop_exhausted; } \
+        || die 10 "RENEW_REFUSED: a renewal needs a set of rounds that is used up and has no round pending; the thread is ${R_STATUS:-without a review}"
     fi
     [ -f "$LOOP_STATE" ] || die 10 "INVALID_CLAIM_STATE: no review loop to renew"
     R_BASE="$(field "$LOOP_STATE" base_sha)"; R_SPEC="$(field "$LOOP_STATE" spec_path)"
@@ -729,10 +775,11 @@ $FOOTER"
     esac
     R_ROUNDS="${R_ROUNDS:-$R_CAP}"
     [ "$R_ROUNDS" -le "$R_CAP" ] || die 1 "--rounds must be 1 up to the pinned cap ($R_CAP)"
+    # The finished claim goes first: an interruption then leaves a used-up set, which renew accepts again.
+    rm -f "$CANDIDATE" "$APPROVED" "$STATE_DIR/$THREAD.dispatch-receipt" || die 7 "cannot clear the finished claim"
     { printf 'version=1\nbase_sha=%s\nspec_path=%s\ncap=%s\nstart_round=%s\nattempts=%s\nrenewals=%s\nrenewed_by=%s\ntimestamp=%s\n' \
         "$R_BASE" "$R_SPEC" "$R_CAP" "$(round_now)" "$((R_CAP - R_ROUNDS))" "$R_COUNT" "$R_BY" "$(timestamp)"; } \
       | atomic_write "$LOOP_STATE" || exit 1
-    rm -f "$CANDIDATE" "$APPROVED" "$STATE_DIR/$THREAD.dispatch-receipt" || die 7 "cannot clear the finished claim"
     write_state RENEWED NONE false "$(head_sha 2>/dev/null || true)" "$(tree_sha 2>/dev/null || true)" "$(round_now)" "budget_renewed_by_$R_COUNT" >/dev/null 2>&1 || true
     echo "RENEWED $THREAD: renewal $R_COUNT, $R_ROUNDS round(s) authorized by $R_BY, attempts $((R_CAP - R_ROUNDS + 1))..$R_CAP of the pinned cap, $(round_now) round(s) used so far; base and spec unchanged"
     ;;

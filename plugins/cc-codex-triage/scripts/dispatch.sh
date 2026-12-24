@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # cc-codex-triage — dispatch that survives the caller's timeout.
 #
-# usage: dispatch.sh <thread> [driver flags...]   (prompt on stdin)
-#        dispatch.sh --watch <thread> <pid> <log-offset>
+# usage: dispatch.sh <thread> [--background] [driver flags...]   (prompt on stdin)
+#        dispatch.sh --watch <thread> <pid> <log-offset> [<context-directory>]
 #
 # Same contract as codex-thread.sh: prompt in, reply on stdout and nothing else,
 # status on stderr, driver exit codes.
@@ -21,6 +21,9 @@
 # that would have been KILLED behaves differently, handing off instead. Re-run
 # the watcher named in the message to collect it; the thread is untouched.
 #
+# --background says the caller itself runs as a background task, with no ceiling to stay under: it
+# waits for the reply, so the task ends when there is one instead of failing with a handoff.
+#
 # --oneshot has no thread state to hand off, so it falls through to a direct
 # call and keeps the old ceiling — a throwaway is cheap to repeat.
 set -u
@@ -29,7 +32,10 @@ DRIVER="$SELF_DIR/codex-thread.sh"
 WATCHER="$SELF_DIR/detach-watch.sh"
 
 if [ "${1:-}" = --watch ]; then
-  [ "$#" -eq 4 ] || { echo "usage: dispatch.sh --watch <thread> <pid> <log-offset>" >&2; exit 1; }
+  [ "$#" -eq 4 ] || [ "$#" -eq 5 ] \
+    || { echo "usage: dispatch.sh --watch <thread> <pid> <log-offset> [<context-directory>]" >&2; exit 1; }
+  # The caller may have moved to another worktree since; the watch belongs to the one it was printed for.
+  [ "$#" -eq 4 ] || export CLAUDE_PROJECT_DIR="$5"
   export CC_WATCH_PORCELAIN=1
   exec bash "$WATCHER" "$2" "$3" "$4"
 fi
@@ -45,18 +51,21 @@ case "$WAIT" in ''|*[!0-9]*) WAIT=540 ;; esac
 # review-branch` made this watch a thread called "gpt-5-codex" while the driver
 # correctly dispatched to review-branch — the handshake succeeded and the
 # watcher then polled a thread that does not exist.
-THREAD=""; ONESHOT=false; skip_next=false
+THREAD=""; ONESHOT=false; BACKGROUND=false; skip_next=false; ARGS=()
 for a in "$@"; do
-  if $skip_next; then skip_next=false; continue; fi
+  if $skip_next; then skip_next=false; ARGS+=("$a"); continue; fi
   case "$a" in
+    --background) BACKGROUND=true; WAIT="${CC_DETACH_WATCH_TIMEOUT:-2700}"; continue ;;   # ours: the driver never sees it
     --oneshot) ONESHOT=true ;;
     --detach)  ;;                                  # we add it ourselves
-    --model|--effort|--schema|--topic) skip_next=true ;;
+    --model|--effort|--topic) skip_next=true ;;
     -*)        ;;
     *)         [ -n "$THREAD" ] || THREAD="$a" ;;
   esac
+  ARGS+=("$a")
 done
-[ -n "$THREAD" ] || { echo "usage: dispatch.sh <thread> [driver flags...]" >&2; exit 1; }
+set -- ${ARGS[@]+"${ARGS[@]}"}
+[ -n "$THREAD" ] || { echo "usage: dispatch.sh <thread> [--background] [driver flags...]" >&2; exit 1; }
 
 PROMPT="$(cat)"
 
@@ -92,8 +101,9 @@ OFF="$(printf '%s' "$LAUNCH" | sed -n 's/.*log-offset=\([0-9][0-9]*\).*/\1/p' | 
 
 CC_WATCH_PORCELAIN=1 CC_DETACH_WATCH_TIMEOUT="$WAIT" bash "$WATCHER" "$THREAD" "$PID" "$OFF"; wrc=$?
 if [ "$wrc" -eq 20 ]; then
-  echo "dispatch.sh: still running after ${WAIT}s — the worker is UNAFFECTED. Deliver it with:" >&2
-  printf '  "%s/dispatch.sh" --watch %s %s %s     (as a background task)\n' \
-    "$SELF_DIR" "$THREAD" "$PID" "$OFF" >&2
+  echo "dispatch.sh: still running after ${WAIT}s — the worker is UNAFFECTED. Deliver it with this background task:" >&2
+  printf '  "%s/dispatch.sh" --watch %s %s %s "%s"\n' \
+    "$SELF_DIR" "$THREAD" "$PID" "$OFF" "$(bash "$SELF_DIR/state-dir.sh" --root)" >&2
+  $BACKGROUND || echo "A dispatch that is itself a background task waits for its reply with --background." >&2
 fi
 exit "$wrc"

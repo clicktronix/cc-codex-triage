@@ -49,11 +49,13 @@ review rows.
    exactly those lines, and `record` refuses a round whose logged prompt does not, as it does for
    the header (`STALE`, `prompt_scope_mismatch`). `verdict.sh` ignores trailing spaces, tabs and CR on reply lines and
    still rejects a verdict line that carries anything else.
-6. `STALE (dirty_worktree)` lists the paths in the way, twenty and a count of the rest. The footer asks the reviewer to leave the
+6. A round whose candidate changed during the call is `STALE (dispatch_incomplete)` and lists the paths in the way, twenty and a count of the rest; a change after the call is for `check` to refuse. The footer asks the reviewer to leave the
    worktree as found. The sandbox of a required round is unchanged.
-7. `--integration` is accepted only for a merge whose tree equals the one
-   `git merge-tree --write-tree` computes from its two parents. A resolved conflict, an edit added
-   to the merge commit, or a Git that cannot recompute the merge gets `INTEGRATION_REFUSED`.
+7. `--integration` is accepted only for a merge that differs from the tree
+   `git merge-tree --write-tree` computes from its two parents in nothing but the files Git reports
+   as conflicted: their resolution is part of the merge the round reads. An edit to any other file,
+   or a Git that cannot recompute the merge, gets `INTEGRATION_REFUSED`. At the cap, `--closing` claims
+   one uncounted round per set over the changes since the last candidate a round returned a verdict on.
 8. `--base` resolving to the candidate HEAD is refused with exit 1 and leaves no state.
 9. The `PENDING` refusal of `begin` names the file that holds the claim token, and the Recovery
    section says how to finish a claim whose token was lost.
@@ -63,7 +65,7 @@ review rows.
     for the rest, and an approval with the short SHA of its commit. A long thread name is cut
     before the state is.
 
-The usage line stays one line and keeps `--integration`, `check <thread>` and
+The usage line stays one line and keeps `--integration`, `--closing`, `check <thread>` and
 `renew <thread> --by <who>`. The approval marker is unchanged.
 
 ## Milestones

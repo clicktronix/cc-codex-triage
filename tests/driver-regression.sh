@@ -13,6 +13,7 @@ VERDICT="${DRIVER%codex-thread.sh}verdict.sh"
 T="$(mktemp -d "${TMPDIR:-/tmp}/cc-driver-test.XXXXXX")"
 trap 'rm -rf "$T"' EXIT
 export XDG_STATE_HOME="$T/user-state"
+mkdir -p "$T/tmp"; export TMPDIR="$T/tmp"
 
 # ── stub codex ──────────────────────────────────────────────────────────────
 mkdir -p "$T/bin"
@@ -95,6 +96,7 @@ SD=.git/cc-codex-triage/threads
 UUID='0a1b2c3d-1111-4222-8333-444455556666'
 
 run() { OUT="$(bash "$DRIVER" "$@" 2>"$T/err" <<< "ping")"; RC=$?; }
+fresh() { run "$1" --reset-only; run "$@"; }
 # Line immediately following the first exact match of $2 in newline-joined
 # argv $1 — used to assert a flag's value is ADJACENT to it, not just present
 # somewhere in argv.
@@ -104,7 +106,7 @@ echo "== usage errors =="
 run "" ; [[ "$RC" -eq 1 ]] && ok "empty thread name -> exit 1" || bad "empty thread name (rc=$RC)"
 run 'bad/name'; [[ "$RC" -eq 1 ]] && ok "slash in thread name -> exit 1" || bad "slash thread (rc=$RC)"
 run --oneshto t1; [[ "$RC" -eq 1 ]] && grep -q "unknown flag" "$T/err" && ok "mistyped flag rejected, not a thread name" || bad "mistyped flag (rc=$RC)"
-run t1 --new --oneshot; [[ "$RC" -eq 1 ]] && ok "--new --oneshot mutually exclusive" || bad "new+oneshot (rc=$RC)"
+run t1 --new; [[ "$RC" -eq 1 ]] && ok "a reset is its own call: there is no --new" || bad "--new accepted (rc=$RC)"
 run t1 --oneshot --require-existing; [[ "$RC" -eq 1 ]] && ok "--oneshot --require-existing mutually exclusive" || bad "oneshot+require (rc=$RC)"
 
 echo "== initial dispatch persists UUID, reply on stdout =="
@@ -134,11 +136,6 @@ stdin_reached initial t1
 stdin_reached oneshot t1x --oneshot
 rm -rf "$SD"; run t1 >/dev/null 2>&1         # restore the t1 thread for later tests
 
-echo "== --new + --require-existing refused BEFORE destroying the thread =="
-run t1 --new --require-existing
-[[ "$RC" -eq 1 ]] && ok "combo refused with exit 1" || bad "combo rc=$RC"
-[[ "$(cat "$SD/t1.id" 2>/dev/null)" == "$UUID" ]] && ok "existing .id survived the refused combo" || bad ".id was destroyed"
-
 echo "== --reset-only clears one incarnation atomically without dispatch =="
 printf 'candidate\n' > "$SD/t1.candidate"
 printf 'state\n' > "$SD/t1.review-state"
@@ -150,6 +147,8 @@ FAKE_CODEX_CALLS="$T/reset-only.calls" run t1 --reset-only
     && ! -e "$T/reset-only.calls" ]] \
   && ok "reset-only clears sidecars under the lease without a Codex call" \
   || bad "reset-only was incomplete or dispatched (rc=$RC out=$OUT)"
+run t1-typo --reset-only
+[[ "$RC" -eq 0 && "$OUT" == "no saved state for t1-typo; nothing was reset" ]] && ok "a name with no state is not reported as reset" || bad "reset of nothing rc=$RC out=$OUT"
 run t1 >/dev/null 2>&1
 
 echo "== corrupted .rounds does not kill the script after a paid dispatch =="
@@ -299,21 +298,12 @@ sed -i.bak '/^sandbox=/d' "$SD/sb-old.profile" 2>/dev/null; rm -f "$SD/sb-old.pr
 A="$(sb_argv sb-old)"
 [[ "$(next_after "$A" '-s')" == read-only ]] \
   && ok "a saved thread with no recorded sandbox resumes read-only" || bad "legacy thread argv: $A"
-sb_argv sb-ask --new >/dev/null; A="$(sb_argv sb-ask)"
-! has_s "$A" && ok "--new records the new thread's own mode" || bad "--new argv: $A"
+fresh sb-ask; A="$(sb_argv sb-ask)"
+! has_s "$A" && ok "a thread started after a reset has its own mode" || bad "argv after a reset: $A"
 
-echo "== invalid --effort rejected (exit 1) =="
-run t7 --effort turbo; [[ "$RC" -eq 1 ]] && ok "bad effort -> exit 1" || bad "bad effort rc=$RC"
-
-echo "== --schema missing file rejected (exit 1) =="
-run t8 --schema "$T/nope.json"; [[ "$RC" -eq 1 ]] && ok "missing schema -> exit 1" || bad "missing schema rc=$RC"
-
-echo "== --schema forwarded as --output-schema =="
-echo '{}' > "$T/s.json"; rm -rf "$SD"
-run t9 --schema "$T/s.json"
-argv="$(tr '\0' '\n' < "$T/argv")"
-grep -qx -- '--output-schema' <<<"$argv" && ok "--schema -> --output-schema" || bad "--schema not forwarded"
-[[ "$(next_after "$argv" '--output-schema')" == "$T/s.json" ]] && ok "schema path immediately follows --output-schema (initial)" || bad "schema path not adjacent to --output-schema (initial)"
+echo "== Codex, not the driver, knows the effort levels =="
+run t7 --effort max; [[ "$RC" -eq 0 ]] && ok "a level the driver has never heard of is forwarded" || bad "effort max rc=$RC"
+run t7 --effort 'high"'; [[ "$RC" -eq 1 ]] && ok "a value that is not a word -> exit 1" || bad "bad effort rc=$RC"
 
 echo "== explicit model/effort/sandbox controls apply on resume =="
 rm -rf "$SD"; run t10                       # initial creates .id
@@ -325,12 +315,6 @@ FAKE_CODEX_ARGV="$T/argv2b" run t10 --effort high
 argv2b="$(tr '\0' '\n' < "$T/argv2b")"
 grep -qx 'model_reasoning_effort=high' <<<"$argv2b" && ok "effort forwarded on resume" || bad "effort missing on resume"
 grep -qi 'ignored on resume' "$T/err" && bad "effort incorrectly ignored" || ok "effort override honored"
-echo '{}' > "$T/s.json"
-FAKE_CODEX_ARGV="$T/argv3" run t10 --schema "$T/s.json"
-argv3="$(tr '\0' '\n' < "$T/argv3")"
-grep -qx -- '--output-schema' <<<"$argv3" && ok "--schema forwarded on resume" || bad "schema dropped on resume"
-[[ "$(next_after "$argv3" '--output-schema')" == "$T/s.json" ]] && ok "schema path immediately follows --output-schema (resume)" || bad "schema path not adjacent to --output-schema (resume)"
-grep -qi 'ignored on resume' "$T/err" && bad "schema wrongly warned as ignored" || ok "no false resume WARN for schema"
 unset FAKE_CODEX_ARGV
 
 echo "== persistent dispatch from a standalone directory =="
@@ -392,9 +376,12 @@ FAKE_CODEX_EXEC_CONFIG_HEADER=1 FAKE_CODEX_EXEC_CONFIG_ERR="$REPO/.codex/config.
 FAKE_CODEX_EXEC_CONFIG_PLAIN=1 FAKE_CODEX_EXEC_CONFIG_ERR="config defines permission profiles but no default_permissions" run cfg4
 [[ "$RC" -eq 3 && "$(cat "$T/err")" == *"Error: config defines permission profiles"* ]] \
   && ok "a plain 'Error:' config message is printed" || bad "plain config error not printed (rc=$RC err=$(cat "$T/err"))"
+FAKE_CODEX_EXEC_CONFIG_PLAIN=1 FAKE_CODEX_EXEC_CONFIG_ERR="Incorrect API key provided: sk-proj-abcdefghijklmnop" run cfg5
+[[ "$RC" -eq 3 && "$(cat "$T/err")" == *"Incorrect API key provided: sk-proj…[redacted]"* ]] \
+  && ok "a key in that line is masked" || bad "unmasked error line (rc=$RC err=$(cat "$T/err"))"
 FAKE_CODEX_EXIT=1 FAKE_CODEX_CONFIG_ERR="$CFG_DETAIL" run cfg2
 [[ "$RC" -eq 3 && "$(cat "$T/err")" != *"Error loading configuration"* ]] \
-  && ok "an exec failure is not blamed on a config that only `login status` rejects" || bad "generic failure misattributed (rc=$RC)"
+  && ok "an exec failure is not blamed on a config that only login status rejects" || bad "generic failure misattributed (rc=$RC)"
 
 echo "== success removes the previous last-error diag =="
 FAKE_CODEX_EXIT=7 run a7
@@ -419,6 +406,10 @@ grep -q 'no_id_here' "$SD/a8.last-error.jsonl" 2>/dev/null && ok "diag holds the
 [[ -s "$SD/a8.log" ]] && ok "audit record written despite no .id" || bad "log is empty/missing on the no-UUID path"
 grep -q 'round=0' "$SD/a8.log" 2>/dev/null && ok "logged as round=0 (paid, but belongs to no resumable thread)" || bad "round marker: $(sed -n 1p "$SD/a8.log" 2>/dev/null)"
 grep -q '^  FAKE_REPLY$' "$SD/a8.log" 2>/dev/null && ok "the reply body is in the audit record" || bad "reply body missing from the log"
+FAKE_CODEX_NOUUID=1 run a8 --read-only --model m-lost
+FAKE_CODEX_ARGV="$T/a8.argv" run a8
+A="$(tr '\0' '\n' < "$T/a8.argv")"
+[[ "$RC" -eq 0 && "$A" != *read-only* && "$A" != *m-lost* ]] && ok "a call that saved no session leaves its sandbox and model to no one" || bad "profile of a lost session: $A"
 
 echo "== lease: .active holds the dispatching PID during dispatch, gone after =="
 rm -rf "$SD"
@@ -547,14 +538,14 @@ kill -TERM -"$WPID" 2>/dev/null || true
 i=0; while ! grep -q FAKE_REPLY "$SD/d2.log" 2>/dev/null && [[ $i -lt 150 ]]; do sleep 0.1; i=$((i+1)); done
 grep -q FAKE_REPLY "$SD/d2.log" 2>/dev/null && ok "reply landed despite the wrapper-pgid kill" || bad "reply lost after group kill"
 
-echo "== --topic labels a NEW thread, is never overwritten, and --new clears it =="
+echo "== --topic labels a new thread, is never overwritten, and a reset clears it =="
 rm -rf "$SD"
 run tl --topic "auth rewrite, session store"
 [[ "$(cat "$SD/tl.topic" 2>/dev/null)" == "auth rewrite, session store" ]] && ok "topic written on creation" || bad "topic not written: $(cat "$SD/tl.topic" 2>/dev/null)"
 run tl --topic "something else entirely"
 [[ "$(cat "$SD/tl.topic" 2>/dev/null)" == "auth rewrite, session store" ]] && ok "a later dispatch does not rewrite it" || bad "topic overwritten on resume"
-run tl --new --topic "fresh subject"
-[[ "$(cat "$SD/tl.topic" 2>/dev/null)" == "fresh subject" ]] && ok "--new clears it so the thread can be relabelled" || bad "--new did not reset the topic"
+fresh tl --topic "fresh subject"
+[[ "$(cat "$SD/tl.topic" 2>/dev/null)" == "fresh subject" ]] && ok "a reset clears it so the thread can be relabelled" || bad "the reset kept the topic"
 # A newline or tab in the label would break the one-record-per-line TSV index.
 run tl2 --topic "$(printf 'line one\nline two\tand a tab')"
 [[ "$(wc -l < "$SD/tl2.topic" | tr -d ' ')" == "1" ]] && ok "multi-line topic collapsed to one line" || bad "topic is not one line"
@@ -577,7 +568,7 @@ run tl4 --topic "$LONG"
 # --oneshot keeps no state at all, topic included.
 rm -f "$SD/tl3.topic"; run tl3 --oneshot --topic "throwaway"
 [[ ! -e "$SD/tl3.topic" ]] && ok "--oneshot writes no topic" || bad "oneshot left a topic file"
-# tl was relabelled by --new above, so assert against its CURRENT label.
+# tl was relabelled above, so assert against its CURRENT label.
 IDX="$(bash "$(dirname "$DRIVER")/thread-index.sh" --tsv 2>/dev/null)"
 printf '%s' "$IDX" | grep -q "^tl$(printf '\t')fresh subject" && ok "thread-index lists the label" || bad "thread-index did not surface the topic: $(printf '%s' "$IDX" | head -3)"
 # A dispatch that FAILS must not leave a label: the never-overwrite rule would
@@ -621,8 +612,6 @@ FAKE_CODEX_EXIT=1 bash "$DISPATCH" d-fail <<< "hi" >/dev/null 2>&1; rc=$?
 [[ "$rc" -eq 4 ]] && ok "a resume failure reaches the caller as 4, not 1" || bad "resume failure collapsed to rc=$rc"
 FAKE_CODEX_EXIT=1 bash "$DISPATCH" d-fail <<< "hi" 2>&1 >/dev/null | grep -q '/thread-new d-fail' \
   && ok "the exit-4 diagnostic names /thread-new, a command that exists" || bad "exit-4 diagnostic does not name /thread-new"
-FAKE_CODEX_EXIT=1 bash "$DISPATCH" d-fail <<< "hi" 2>&1 >/dev/null | grep -q -- '--new' \
-  && bad "exit-4 diagnostic still recommends --new" || ok "and no longer recommends the unexposed --new flag"
 bash "$DISPATCH" d-absent --require-existing <<< "hi" >/dev/null 2>&1; rc=$?
 [[ "$rc" -eq 6 ]] && ok "dispatch.sh forwards --require-existing: a missing thread exits 6" || bad "dispatch --require-existing rc=$rc"
 rm -rf "$SD"
@@ -647,6 +636,59 @@ OUT="$(cd "$REPO" && bash "$DISPATCH" --topic "a label" d-flagfirst <<< "hi" 2>"
 [[ -s "$SD/d-flagfirst.id" ]] && ok "and the thread it watched is the one that ran" || bad "watched the wrong thread: $(ls "$SD" 2>/dev/null | tr '\n' ' ')"
 
 rm -rf "$SD"
+SLOWISH="$T/slowish"; mkdir -p "$SLOWISH"
+printf '#!/usr/bin/env bash\nsleep 4\nexec "%s" "$@"\n' "$(command -v codex)" > "$SLOWISH/codex"; chmod +x "$SLOWISH/codex"
+OUT="$(cd "$REPO" && PATH="$SLOWISH:$PATH" CC_DISPATCH_WAIT=1 bash "$DISPATCH" d-bg --background <<< "hi" 2>"$T/derr")"; rc=$?
+[[ "$rc" -eq 0 && "$OUT" == "FAKE_REPLY" ]] && ok "--background waits past the foreground window and returns the reply" || bad "background rc=$rc out='$OUT' $(tail -2 "$T/derr")"
+echo "== the printed watch command works from another directory =="
+rm -rf "$SD"; git init -q "$T/else where"
+OUT="$(cd "$REPO" && PATH="$SLOWISH:$PATH" CC_DISPATCH_WAIT=1 bash "$DISPATCH" d-else <<< "hi" 2>"$T/derr")"; rc=$?
+WATCH_CMD="$(sed -n 's/^  \(".*--watch .*\)$/\1/p' "$T/derr")"
+OUT="$(cd "$T/else where" && bash -c "$WATCH_CMD" 2>"$T/derr2")"; wrc=$?
+[[ "$rc" -eq 20 && "$wrc" -eq 0 && "$OUT" == "FAKE_REPLY" ]] && ok "as printed, it finds the dispatch it was printed for" || bad "watch elsewhere rc=$rc/$wrc out='$OUT' cmd=$WATCH_CMD $(tail -3 "$T/derr2")"
+echo "== a failure before Codex starts does not print an earlier diagnostic =="
+rm -rf "$SD"; mkdir -p "$SD"
+echo 'error of an earlier dispatch' > "$SD/d-old.last-error.jsonl"
+bash "$DISPATCH" d-old --require-existing <<< "hi" >/dev/null 2>"$T/derr"; rc=$?
+[[ "$rc" -eq 6 ]] && grep -q 'No existing thread' "$T/derr" && ! grep -q 'earlier dispatch' "$T/derr" \
+  && ok "only this dispatch's own error is shown" || bad "stale diagnostic rc=$rc: $(cat "$T/derr")"
+echo "== a slow git status does not cost the detached worker its handshake =="
+rm -rf "$SD"
+SLOWGIT="$T/slowgit"; mkdir -p "$SLOWGIT"
+printf '#!/usr/bin/env bash\ncase "$*" in *"status --porcelain"*) [ -e "%s/once" ] || { : > "%s/once"; sleep 6; } ;; esac\nexec "%s" "$@"\n' \
+  "$SLOWGIT" "$SLOWGIT" "$(command -v git)" > "$SLOWGIT/git"; chmod +x "$SLOWGIT/git"
+OUT="$(cd "$REPO" && PATH="$SLOWGIT:$PATH" FAKE_CODEX_CALLS="$T/slowgit.calls" bash "$DISPATCH" d-slowgit <<< "hi" 2>"$T/derr")"; rc=$?
+[[ "$rc" -eq 0 && "$OUT" == "FAKE_REPLY" && "$(wc -l < "$T/slowgit.calls" | tr -d ' ')" == 1 ]] && ! grep -q 'timed out' "$T/derr" \
+  && ok "the worker reports ready before the slow preflight" || bad "slow git rc=$rc out='$OUT' $(cat "$T/derr")"
+rm -rf "$SLOWGIT"
+echo "== a leftover child that cannot be signalled does not lose the reply =="
+python3 - "$(dirname "$DRIVER")/process-group.py" <<'PY' && ok "the reviewer's own exit status survives the cleanup" || bad "process-group lost the exit status to a cleanup error"
+import os, runpy, sys
+module = runpy.run_path(sys.argv[1])
+def zombies_only(pid, signum):
+    raise PermissionError(1, 'Operation not permitted')
+os.killpg = zombies_only
+sys.argv = ['process-group.py', 'sh', '-c', 'exit 3']
+sys.exit(0 if module['main']() == 3 else 1)
+PY
+echo "== diagnostics cut inside a character still print =="
+CUT="$(printf 'token=abcdefghijklmnop \342\206\222 end' | tail -c 5 | LC_ALL=en_US.UTF-8 bash "$(dirname "$DRIVER")/redact.sh" 2>&1)"; rc=$?
+[[ "$rc" -eq 0 && "$CUT" == *end ]] && ok "redact.sh survives a tail that starts inside a character" || bad "redact rc=$rc out='$CUT'"
+CUT="$(printf '\222 token=abcdefghijklmnop sk-abcdefghijkl\342\200\224x' | bash "$(dirname "$DRIVER")/redact.sh")"
+[[ "$CUT" == *"token=[redacted]"* && "$CUT" == *"$(printf '[redacted]\342\200\224x')" ]] && ok "it still masks what follows, and leaves the next character whole" || bad "redact after a cut: '$CUT'"
+CUT="$(printf 'sk-abcdef…abcdefghijklmnop x\nsk-abcdefghijkl…WXYZ1234 y\n' | bash "$(dirname "$DRIVER")/redact.sh")"
+[[ "$CUT" == $'sk-abcdef…[redacted] x\nsk-abcdef…[redacted] y' ]] \
+  && ok "a key that already carries an ellipsis is masked to its end" || bad "redact with an ellipsis: '$CUT'"
+WORDS='docs/task-management.md:12 risk-assessment disk-utilization'
+CUT="$(bash "$(dirname "$DRIVER")/redact.sh" <<< "$WORDS")"
+[[ "$CUT" == "$WORDS" ]] && ok "a word that contains sk- is not a key" || bad "words masked: '$CUT'"
+CUT="$(printf '%s\n' '{"m":"\nsk-abcdefghijklmnop"} KEYsk-abcdefghijklmnop k=sk-abcdefghijklmnop' | bash "$(dirname "$DRIVER")/redact.sh")"
+[[ "$CUT" == '{"m":"\nsk-abcdef…[redacted]"} KEYsk-abcdef…[redacted] k=sk-abcdef…[redacted]' ]] \
+  && ok "a key after an escaped newline, a capital or a sign still is" || bad "keys left: '$CUT'"
+CUT="$(printf '%s\n' '\u001b[32msk-proj-abcdefghijkl' 'key%3dsk-proj-abcdefghijkl' '\u003csk-proj-abcdefghijkl\u003e' | bash "$(dirname "$DRIVER")/redact.sh")"
+[[ "$CUT" == $'\\u001b[32msk-proj…[redacted]\nkey%3dsk-proj…[redacted]\n\\u003csk-proj…[redacted]\\u003e' ]] \
+  && ok "a key after a color code or an encoded sign is too" || bad "keys left after an escape: '$CUT'"
+rm -rf "$SD"
 SLOWBIN2="$T/slowbin2"; mkdir -p "$SLOWBIN2"
 printf '#!/usr/bin/env bash\ntrap "kill %%1 2>/dev/null; exit 143" TERM\nsleep 60 &\nwait %%1\n' > "$SLOWBIN2/codex"
 chmod +x "$SLOWBIN2/codex"
@@ -663,6 +705,7 @@ grep -qF "\"$(dirname "$DISPATCH")/dispatch.sh\" --watch" "$T/derr" \
   && ! grep -q 'CLAUDE_PLUGIN_ROOT' "$T/derr" \
   && ok "and prints a resolved path, not an unexpanded variable" \
   || bad "handoff command is not runnable as printed: $(cat "$T/derr")"
+grep -q -- '--background' "$T/derr" && ok "and names the flag that waits as a background task" || bad "handoff does not name --background: $(cat "$T/derr")"
 W="$(pgrep -f "$SLOWBIN2/codex" | head -1)"
 [[ -n "$W" ]] && kill -0 "$W" 2>/dev/null && ok "the worker is UNAFFECTED by the handoff" || bad "worker died with the wait window"
 pkill -f "$SLOWBIN2/codex" 2>/dev/null
@@ -792,8 +835,8 @@ rm -rf "$SD"; run tno                       # creates the thread, no label
 [[ ! -e "$SD/tno.topic" ]] && ok "no label when none was asked for" || bad "unexpected topic file"
 run tno --topic "subject of a much later question"
 [[ ! -e "$SD/tno.topic" ]] && ok "a resume does not label an existing thread" || bad "resume labelled the thread: $(cat "$SD/tno.topic")"
-run tno --new --topic "deliberate relabel"
-[[ "$(cat "$SD/tno.topic" 2>/dev/null)" == "deliberate relabel" ]] && ok "--new creates, so it labels" || bad "--new did not label"
+fresh tno --topic "deliberate relabel"
+[[ "$(cat "$SD/tno.topic" 2>/dev/null)" == "deliberate relabel" ]] && ok "a reset name is created again, so it is labelled" || bad "no label after a reset"
 
 echo "== a --topic value equal to --detach survives argument forwarding =="
 # The forwarding pass filtered every argument equal to "--detach", including a
@@ -823,17 +866,14 @@ rm -f "$SD/pg.active"
 echo "== last-abort belongs to the thread, not to whatever ran last =="
 # The marker records that a dispatch was KILLED before it could reply. A
 # throwaway never writes one (abort_dispatch skips oneshot), so it must not
-# delete one either; and --new discards the incarnation the marker described,
+# delete one either; a reset discards the incarnation the marker described,
 # so it must.
 rm -rf "$SD"; run la >/dev/null 2>&1
 printf 'signal=TERM\nthread=la\n' > "$SD/la.last-abort"
 run la --oneshot >/dev/null 2>&1
 [[ -f "$SD/la.last-abort" ]] && ok "a successful --oneshot leaves the thread's abort marker alone" || bad "oneshot erased the persistent thread's abort marker"
-# The replacement dispatch must FAIL here. A successful one clears the marker
-# on its own, so asserting against it proves nothing about --new — the first
-# version of this test passed with the fix reverted.
-FAKE_CODEX_EXIT=1 run la --new >/dev/null 2>&1
-[[ ! -f "$SD/la.last-abort" ]] && ok "--new discards the previous incarnation's abort marker, even when the replacement fails" || bad "--new kept a marker describing a thread it just destroyed"
+run la --reset-only
+[[ ! -f "$SD/la.last-abort" ]] && ok "a reset discards the abort marker" || bad "the reset kept a marker describing a thread it just destroyed"
 rm -rf "$SD"
 
 echo "== thread-index: the surface a skill runs unprompted =="
@@ -857,6 +897,8 @@ IDX_FROM_OUTSIDE="$(cd "$T" && CLAUDE_PROJECT_DIR="$REPO" bash "$IDXSH" --tsv 2>
 printf '%s\n' "$IDX_FROM_OUTSIDE" | awk -F'\t' '$1=="ix"{found=1} END{exit !found}' \
   && ok "thread-index follows CLAUDE_PROJECT_DIR when the caller cwd drifts" \
   || bad "thread-index ignored the project root outside cwd: $IDX_FROM_OUTSIDE"
+[[ "$(bash "$IDXSH" --tsv | awk -F'\t' '$1=="ix"{print $5}')" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}\ [0-9]{2}:[0-9]{2} ]] \
+  && ok "LAST_ACTIVITY is a plain date and time" || bad "LAST_ACTIVITY: $(bash "$IDXSH" --tsv)"
 touch -t 202001010000 "$SD/ix.id"
 printf '%s\t' "$(bash "$IDXSH" --tsv | awk -F'\t' '$1=="ix"{print $5}')" | grep -q '^2020' \
   && bad "LAST_ACTIVITY still reads the .id mtime" || ok "LAST_ACTIVITY tracks the log, not thread creation"
@@ -988,7 +1030,7 @@ fi
 grep -q 'busy' "$T/r1a.err" "$T/r1b.err" && ok "loser explained the refusal" || bad "no busy message: $(cat "$T/r1a.err" "$T/r1b.err")"
 [[ ! -e "$SD/r1.active" && ! -e "$SD/r1.active.lock" ]] && ok "lease + mutex both released after the race" || bad "leftover lease/lock: $(ls "$SD" 2>/dev/null)"
 
-echo "== busy --new: refused BEFORE any state reset (sidecars byte-for-byte intact) =="
+echo "== busy reset: refused BEFORE any state reset (sidecars byte-for-byte intact) =="
 rm -rf "$SD"; mkdir -p "$SD"
 printf '%s' "$UUID" > "$SD/n1.id"
 echo "3" > "$SD/n1.rounds"
@@ -998,13 +1040,6 @@ printf 'approved-sha\n' > "$SD/n1.approved"
 mkdir -p "$T/n1snap"; cp "$SD"/n1.* "$T/n1snap/"
 sleep 30 & NL=$!
 printf '%s' "$NL" > "$SD/n1.active"
-run n1 --new
-[[ "$RC" -eq 10 ]] && ok "busy --new -> exit 10" || bad "busy --new rc=$RC err=$(cat "$T/err")"
-same=true
-for f in n1.id n1.rounds n1.candidate n1.review-state n1.approved; do
-  cmp -s "$SD/$f" "$T/n1snap/$f" || { same=false; bad "sidecar changed by the refused --new: $f"; }
-done
-$same && ok "every sidecar byte-for-byte unchanged"
 run n1 --reset-only
 [[ "$RC" -eq 10 ]] && ok "busy reset-only loses before deleting state" \
   || bad "busy reset-only rc=$RC err=$(cat "$T/err")"
@@ -1020,8 +1055,8 @@ printf '%s' "$NL" > "$SD/n2.active"
 run n2
 [[ "$RC" -eq 10 ]] && ok "busy thread with invalid .id -> exit 10" || bad "busy invalid-id rc=$RC err=$(cat "$T/err")"
 [[ "$(cat "$SD/n2.id" 2>/dev/null)" == "not-a-uuid" ]] && ok "invalid .id NOT discarded while busy" || bad ".id touched: '$(cat "$SD/n2.id" 2>/dev/null)'"
-run n2 --new
-[[ "$RC" -eq 10 && "$(cat "$SD/n2.id" 2>/dev/null)" == "not-a-uuid" ]] && ok "busy --new + invalid .id: refused, .id intact" || bad "busy --new invalid-id rc=$RC id='$(cat "$SD/n2.id" 2>/dev/null)'"
+run n2 --reset-only
+[[ "$RC" -eq 10 && "$(cat "$SD/n2.id" 2>/dev/null)" == "not-a-uuid" ]] && ok "busy reset + invalid .id: refused, .id intact" || bad "busy reset invalid-id rc=$RC id='$(cat "$SD/n2.id" 2>/dev/null)'"
 kill "$NL" 2>/dev/null; wait "$NL" 2>/dev/null
 
 echo "== stale acquisition mutex (crashed acquirer) is stolen, dispatch proceeds =="
@@ -1516,10 +1551,10 @@ grep -q "changes model from m-first to m-second" "$T/err" \
   && ok "an explicit model change is announced" || bad "no change notice: $(cat "$T/err")"
 [[ "$(wc -l < "$SD/prof.usage.jsonl" | tr -d ' ')" -eq 3 ]] \
   && ok "every completed round is kept in the usage journal" || bad "usage journal lines: $(wc -l < "$SD/prof.usage.jsonl" 2>/dev/null)"
-FAKE_CODEX_ARGV="$T/prof4.argv" run prof --new
+FAKE_CODEX_ARGV="$T/prof4.argv" fresh prof
 A4="$(tr '\0' '\n' < "$T/prof4.argv")"
 [[ "$RC" -eq 0 && "$A4" != *m-second* && "$A4" != *m-first* ]] \
-  && ok "--new starts without the old profile" || bad "--new argv: $A4"
+  && ok "a reset thread starts without the old profile" || bad "argv after a reset: $A4"
 
 echo "== diagnostic tails printed to the caller mask credentials =="
 RED_OUT="$(printf 'ERROR: 401 Incorrect API key provided: sk-svcacctABCDEFGHIJKLfvMA\nAuthorization: Bearer abcdefghijklmnop123\nkeep this line\n' | bash "$(dirname "$DRIVER")/redact.sh")"
@@ -1533,15 +1568,15 @@ for f in codex-thread.sh detach-watch.sh; do
   fi
 done
 
-echo "== --new retires the thread's profile and usage for the next resume too =="
+echo "== a reset retires the thread's profile and usage for the next resume too =="
 FAKE_CODEX_ARGV="$T/pr1.argv" run prnew --model m-old --effort high
-FAKE_CODEX_ARGV="$T/pr2.argv" run prnew --new
+FAKE_CODEX_ARGV="$T/pr2.argv" fresh prnew
 FAKE_CODEX_ARGV="$T/pr3.argv" run prnew
 A3="$(tr '\0' '\n' < "$T/pr3.argv")"
 [[ "$RC" -eq 0 && "$A3" != *m-old* && "$A3" != *model_reasoning_effort=high* ]] \
-  && ok "a resume after --new does not bring the old model back" || bad "resume after --new argv: $A3"
+  && ok "a resume after it does not bring the old model back" || bad "resume after a reset argv: $A3"
 [[ "$(wc -l < "$SD/prnew.usage.jsonl" | tr -d ' ')" -eq 2 ]] \
-  && ok "the new lifecycle's usage journal starts fresh" || bad "usage lines after --new: $(wc -l < "$SD/prnew.usage.jsonl" 2>/dev/null)"
+  && ok "the new lifecycle's usage journal starts fresh" || bad "usage lines after a reset: $(wc -l < "$SD/prnew.usage.jsonl" 2>/dev/null)"
 
 echo "== credentials inside serialized JSON diagnostics are masked =="
 ESC_OUT="$(printf '{"type":"error","message":"{\\"error\\":{\\"api_key\\":\\"SYNTHETIC_CREDENTIAL_123456789\\",\\"token\\": \\"another-secret-value-99\\"}}"}\n' | bash "$(dirname "$DRIVER")/redact.sh")"
@@ -1550,7 +1585,7 @@ ESC_OUT="$(printf '{"type":"error","message":"{\\"error\\":{\\"api_key\\":\\"SYN
 
 echo "== a resume reads the thread profile under the lease, not before it =="
 # Resumer B reaches its stdin read (a cat shim signals it) and waits. Meanwhile A recreates the same
-# thread with --new --read-only. B must then resume the NEW incarnation read-only: a profile read
+# thread read-only after a reset. B must then resume the NEW incarnation read-only: a profile read
 # before the lease would still say `sandbox=configured` and B would drop -s read-only and write it back.
 rm -rf "$SD"; mkdir -p "$T/racebin"
 cat > "$T/racebin/cat" <<'SHIM'
@@ -1566,7 +1601,7 @@ RACE_READY="$T/race.ready" FAKE_CODEX_ARGV="$T/race-b.argv" PATH="$T/racebin:$PA
 RACE_B=$!
 for _ in $(seq 200); do [[ -e "$T/race.ready" ]] && break; sleep 0.05; done
 [[ -e "$T/race.ready" ]] && ok "resumer reached its prompt read" || bad "resumer never reached its prompt read"
-run race --new --read-only
+fresh race --read-only
 : > "$T/race.done"
 wait "$RACE_B"; RACE_RC=$?
 race_argv="$(tr '\0' '\n' < "$T/race-b.argv")"
@@ -1576,11 +1611,10 @@ race_argv="$(tr '\0' '\n' < "$T/race-b.argv")"
 grep -qx 'sandbox=read-only' "$SD/race.profile" \
   && ok "the raced resume does not write the stale sandbox back" || bad "profile after race: $(cat "$SD/race.profile")"
 
-echo "== --oneshot skips the advisory guard of ask/plan and leaves a reserved thread untouched =="
-# Each command is driven through the script its own dispatch line names (ask calls the driver,
-# plan calls dispatch.sh), against a pending claim that dispatch.sh's preflight would refuse.
+echo "== --oneshot skips the advisory guard and leaves a reserved thread untouched =="
+# Against a pending claim that dispatch.sh's preflight would refuse.
 ROOT_PLUGIN="${DRIVER%/scripts/codex-thread.sh}"
-for cmd in ask plan review; do
+for cmd in ask plan review thread; do
   recipe="$(awk '/^```bash|^   ```bash/{body=1;next} body && /```/{exit} body' "$ROOT_PLUGIN/commands/$cmd.md")"
   rm -rf "$SD"; mkdir -p "$SD"
   printf 'status=PENDING\n' > "$SD/rsv.review-state"

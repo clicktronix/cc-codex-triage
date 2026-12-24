@@ -39,6 +39,11 @@ check_manifest() { # $1=file  $2..=required frontmatter keys
     return
   fi
 
+  # A plain YAML scalar cannot hold ": "; a strict parser then drops the whole block.
+  if awk -v c="$close" 'NR>1 && NR<c && /^[a-z-]+: [^"\047].*: /{exit 1}' "$f"; then ok; else
+    bad "$rel: an unquoted frontmatter value contains ': '"
+  fi
+
   # 3. Every required key is present INSIDE the frontmatter, not merely
   #    somewhere in the prose below it. A requirement written `key=value`
   #    asserts the VALUE too: for disable-model-invocation, presence is not the
@@ -170,34 +175,25 @@ for command in ask debate plan reply research review thread; do
     *'[--model <m>]'*'[--effort <e>]'*) ok ;;
     *) bad "commands/$command.md: argument-hint must offer [--model <m>] [--effort <e>], got: $hint" ;;
   esac
-  # Two spellings are accepted on purpose. A recipe the suite executes with `bash -c`
-  # (research, debate) must use the real shell form `${MODEL:+--model "$MODEL"}`; a recipe
-  # that is documentation pseudo-syntax alongside `[--topic "<text>"]` keeps the bracketed form.
-  grep -qE -- '(\[--model "\$MODEL"\] \[--effort "\$EFFORT"\]|\$\{MODEL:\+--model "\$MODEL"\} \$\{EFFORT:\+--effort "\$EFFORT"\})' "$file" \
+  grep -qF -- '`--model <m>` and `--effort <e>` to the `dispatch.sh` line only when supplied' "$file" \
     && ok \
-    || bad "commands/$command.md: its dispatch recipe does not forward --model/--effort to the driver"
+    || bad "commands/$command.md: does not say to append --model/--effort to its recipe when supplied"
+  grep -q 'scripts/dispatch\.sh' "$file" && ! grep -q 'scripts/codex-thread\.sh' "$file" \
+    && ok \
+    || bad "commands/$command.md must dispatch through dispatch.sh, which survives the caller's timeout"
 done
+# zsh keeps an unquoted ${X:+--flag "$X"} as one word, so the driver sees an unknown flag.
+if grep -RnE '\$\{[A-Z_]+:\+[^}]*[[:space:]]' "$ROOT/plugins/cc-codex-triage/commands" "$ROOT/plugins/cc-codex-triage/skills"; then
+  bad "a recipe puts a flag and its value in one expansion"
+else
+  ok
+fi
 
 echo "== command routing boundaries =="
-for command in ask thread; do
-  file="$ROOT/plugins/cc-codex-triage/commands/$command.md"
-  if grep -q 'scripts/codex-thread\.sh' "$file" && ! grep -q 'scripts/dispatch\.sh' "$file"; then
-    ok
-  else
-    bad "commands/$command.md must use the foreground driver directly"
-  fi
-done
-for command in review plan research debate; do
-  file="$ROOT/plugins/cc-codex-triage/commands/$command.md"
-  grep -q 'scripts/dispatch\.sh' "$file" \
-    && ok \
-    || bad "commands/$command.md must use the long-dispatch wrapper"
-done
-
 ASK_ALLOWED="$(awk 'NR>1 && /^---$/{exit} /^allowed-tools:/{sub(/^allowed-tools:[[:space:]]*/, ""); print; exit}' "$ROOT/plugins/cc-codex-triage/commands/ask.md")"
-[[ "$ASK_ALLOWED" == 'Bash(${CLAUDE_PLUGIN_ROOT}/scripts/review-state.sh *), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/codex-thread.sh *)' ]] \
+[[ "$ASK_ALLOWED" == 'Bash(${CLAUDE_PLUGIN_ROOT}/scripts/review-state.sh *), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/dispatch.sh *)' ]] \
   && ok \
-  || bad "commands/ask.md must grant only the driver and the advisory-check it executes"
+  || bad "commands/ask.md must grant only the dispatch wrapper and the advisory-check it executes"
 
 REPLY_ALLOWED="$(awk 'NR>1 && /^---$/{exit} /^allowed-tools:/{sub(/^allowed-tools:[[:space:]]*/, ""); print; exit}' "$ROOT/plugins/cc-codex-triage/commands/reply.md")"
 EXPECTED_REPLY='Read, Bash(${CLAUDE_PLUGIN_ROOT}/scripts/state-dir.sh *), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/thread-index.sh *), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/review-state.sh *), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/dispatch.sh *)'
@@ -211,6 +207,10 @@ grep -Eq 'run_in_background: *true' "$REVIEW_COMMAND" \
 grep -qF '${CLAUDE_PLUGIN_ROOT}/skills/codex-triage/references/review-lenses.md' "$REVIEW_COMMAND" \
   && ok \
   || bad "commands/review.md must resolve its lens reference from CLAUDE_PLUGIN_ROOT"
+for f in "$ROOT"/plugins/cc-codex-triage/commands/*.md; do
+  sed -n 's/^argument-hint://p' "$f" | grep -qF -- '--background' || continue
+  grep -qF '${BACKGROUND:+--background}' "$f" && ok || bad "${f##*/} offers --background and must forward it to dispatch.sh"
+done
 REQUIRED_PROTOCOL="$ROOT/plugins/cc-codex-triage/skills/codex-triage/references/required-review.md"
 grep -qF 'references/required-review.md' "$REVIEW_COMMAND" && ok || bad "review must route required mode to its protocol"
 grep -qF 'references/required-review.md' "$ROOT/plugins/cc-codex-triage/commands/reply.md" && ok || bad "reply must route required threads to the same protocol"
@@ -231,7 +231,7 @@ for flag in --oneshot --topic --model --effort; do
   awk '/^argument-hint:/{print; exit}' "$THREAD_COMMAND" | grep -qF -- "$flag" && ok || bad "thread hint lacks $flag"
 done
 THREAD_NEW="$ROOT/plugins/cc-codex-triage/commands/thread-new.md"
-if grep -q -- '--reset-only' "$THREAD_NEW" && ! grep -q -- ' --new ' "$THREAD_NEW"; then
+if grep -q -- '--reset-only' "$THREAD_NEW" && ! grep -q 'scripts/dispatch\.sh' "$THREAD_NEW"; then
   ok
 else
   bad "commands/thread-new.md must reset only, without starting a paid dispatch"

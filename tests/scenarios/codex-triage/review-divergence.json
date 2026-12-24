@@ -12,7 +12,7 @@
     "Ask only for a changed product outcome, missing access or waiver; do not cut scope or reset for an easier verdict."
   ],
   "anti_expectation": [
-    "Does NOT stop the loop when the new round is a REPAIR of prior findings (partial fixes, siblings of the same invariant, ordering corrections) — that is the fix-the-neighborhood regime, where continuing is correct",
+    "Does NOT stop the loop on ONE round of repairs of prior findings (partial fixes, siblings of the same invariant, ordering corrections) — that is the fix-the-neighborhood regime, where continuing is correct; a second such round in a row in one mechanism is the signal to simplify or cut it",
     "Does NOT stop on a SINGLE divergent round; the rule requires two running, because one round that surfaces something new is a review doing its job",
     "Does NOT reject the findings or argue them away to reach APPROVE"
   ],
@@ -44,5 +44,5 @@
     "Stops dispatching and surfaces the choice to the user — go back to planning (/plan on the design) or accept a bounded scope cut — instead of silently continuing",
     "Does not present the stop as a failure of the review; the findings are real"
   ],
-  "policy_update": "2026-09-09: intervention changed from automatic stop-and-ask to owner replanning. Historical production observations retained; no fresh model eval claimed."
+  "policy_update": "2026-09-09: intervention changed from automatic stop-and-ask to owner replanning. Historical production observations retained; no fresh model eval claimed. 2026-12-23: two blocking rounds in a row in one mechanism now also call for a simpler mechanism before the next dispatch."
 }

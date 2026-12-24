@@ -4,14 +4,14 @@ Persistent Codex CLI conversations for Claude Code, scoped to a Git worktree or 
 
 ## Commands
 
-- `/ask`: informational question, read-only by default.
+- `/ask`: read-only informational question.
 - `/research`: one research pass using primary sources, live web search and optional repository evidence.
 - `/review`: advisory code review; `--once` for one pass.
 - `/review --required --base <ref> --spec <path>`: machine-checked approval
   for one exact clean candidate.
 - `/plan`: plan or architecture stress-test.
 - `/reply`: reply to an existing Codex thread.
-- `/debate`: visible, bounded design disagreement.
+- `/debate`: bounded design disagreement; the thread log keeps the full exchange.
 - `/thread`: arbitrary named conversation.
 - `/thread-list`, `/thread-new`, `/status`: inspect or reset local state.
 
@@ -83,29 +83,33 @@ them is a breaking change.
 - `begin`, `header`, `footer`, `record`, `abort`: one required round, as
   [required-review.md](skills/codex-triage/references/required-review.md) runs it. The prompt
   of a round begins with the lines `header` prints and ends with the lines `footer` prints.
+  `begin … --integration` (the target merged into an approved candidate, conflict resolutions
+  included) and `begin … --closing` (one per set, over the fixes made after its last round) claim
+  a round the cap does not count.
   One contract of base and spec exists per worktree: `begin` on a second thread answers
   `CONTRACT_EXISTS`.
 - `check <thread>`: prints the approval marker when an approval covers the current clean
   HEAD/tree.
-- `renew <thread> --by <who> [--rounds N]`: after `CAP_REACHED`, starts a new set of rounds on
-  the same thread; `<who>` names the person who authorized it. `N` (1 up to the pinned cap) is
-  the number of rounds authorized; without it the set is the whole cap. The first renewal of a
-  thread accepts any `<who>`; later ones answer `RENEW_REFUSED` (exit 10) unless `<who>` is
-  `owner` or starts with `owner:`.
+- `renew <thread> --by <who> [--rounds N]`: starts a new set of rounds on the same thread once the
+  current set is used up, unless a round is pending or the approval still covers the candidate.
+  `<who>` names the person who authorized it. `N` (1 up to the pinned cap) is the number of rounds
+  authorized; without it the set is the whole cap. The first renewal of a thread accepts any
+  `<who>`; later ones answer `RENEW_REFUSED` (exit 10) unless `<who>` is `owner` or starts with
+  `owner:`.
 - `mode <thread>`: prints `required` or `advisory`; reads only.
 
 | Exit | Meaning |
 |---|---|
 | 0 | Success |
-| 1 | Usage or argument error; the usage line is printed |
+| 1 | Argument error, or review state that is damaged (`INVALID_CLAIM_STATE`) or was not saved; the reason is on stderr, the usage line only for a malformed command |
 | 2 | Python unavailable to resolve state outside Git (`mode`) |
-| 7 | Unsafe or unreadable state, lock busy, no Git repository, Python unavailable in `record` |
-| 10 | Refusal named on stderr (`CAP_REACHED`, `CONTRACT_EXISTS`, `NO_APPROVAL`, `RENEW_REFUSED`, `REQUIRED_THREAD_RESERVED`, …) |
+| 7 | Unsafe or unreadable state, a claim record that was not saved, lock busy, no Git repository, Python unavailable in `record` |
+| 10 | Outcome named on stderr: a refusal (`CAP_REACHED`, `CONTRACT_EXISTS`, `NO_APPROVAL`, `NO_REPLY`, `RENEW_REFUSED`, `REQUIRED_THREAD_RESERVED`, `ROUND_COMPLETED`, …), a recorded round without approval (`REQUEST_CHANGES`, `NO_FINDINGS`, `NO_DECISION`, `CAP_REACHED`), or `ABORTED`, which is how a successful `abort` ends |
 | 11 | `STALE`: the approval or claim no longer matches the clean candidate |
 | 13 | Candidate not clean, spec untracked or a symlink, no HEAD |
 | 14 | Prompt header or footer differs from the claim; nothing was dispatched |
 
-The usage line is one line on stderr and keeps `--integration`, `check <thread>`,
+The usage line is one line on stderr and keeps `--integration`, `--closing`, `check <thread>`,
 `footer <thread>` and `renew <thread> --by <who> [--rounds N]`.
 
 The approval marker is the only line `check` prints, with exit 0:
