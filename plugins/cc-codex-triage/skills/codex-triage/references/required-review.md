@@ -114,7 +114,8 @@ covers its own candidate. Take the first step that applies:
 3. **Otherwise stop rounds and delivery.** Report the missing approval to the owner once and continue
    safe repairs. Ask the user to choose:
    - simplify or cut the mechanism that keeps failing; offer this first when there is one;
-   - authorize N more rounds, which can cost N+1 Codex calls with the set's closing round;
+   - authorize N more rounds. Budget for N calls, one extra for a retry after the first
+     `NO_FINDINGS` and one for closing. Integration rounds and failed calls can add more.
    - stop.
 4. **Renew on the same thread** with the number the user named, 1 up to the pinned cap. If they named
    none, omit `--rounds`; the set is then the whole cap:

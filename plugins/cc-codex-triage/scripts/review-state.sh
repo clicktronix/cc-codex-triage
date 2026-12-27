@@ -154,13 +154,13 @@ prompt_scope_exact() {
     }
   ' "$1"
 }
-write_state() { # status verdict eligible head tree round reason
+write_state() { # status verdict eligible head tree round reason [destination]
   _base="$(field "$CANDIDATE" base_sha)"; _spec="$(field "$CANDIDATE" spec_path)"
   _cap="$(field "$CANDIDATE" cap)"; _start="$(field "$CANDIDATE" loop_start_round)"
   _claim="$(field "$CANDIDATE" claim_token)"
   printf 'version=2\nstatus=%s\nverdict=%s\ngate_eligible=%s\nhead=%s\ntree=%s\nbase_sha=%s\nspec_path=%s\ncap=%s\nloop_start_round=%s\nclaim_token=%s\nround=%s\nreason=%s\ntimestamp=%s\n' \
     "$1" "$2" "$3" "$4" "$5" "$_base" "$_spec" "$_cap" "$_start" "$_claim" "$6" "$7" "$(timestamp)" \
-    | atomic_write "$REVIEW_STATE"
+    | atomic_write "${8:-$REVIEW_STATE}"
 }
 write_loop_state() { # base spec cap start attempts
   # Keep the stored renewal count as is, even when empty; a missing field means 0.
@@ -209,11 +209,9 @@ publish_claim() {
 approval_gap() {
   [ -f "$CANDIDATE" ] && [ -f "$REVIEW_STATE" ] && [ -f "$APPROVED" ] \
     || { echo "NO_APPROVAL"; return 10; }
-  # APPROVED is published in two renames: first the live review state, then
-  # its immutable approval copy. A failure between them must not combine a
-  # new status with an older candidate identity. Exact byte equality proves
-  # both files are one publication generation; the claim token then binds
-  # that generation to the candidate captured by begin.
+  # Publish the approval copy before the live state so a failed write leaves
+  # the claim pending. Both files must belong to the same publication and
+  # carry the claim token captured by begin.
   cmp -s "$REVIEW_STATE" "$APPROVED" \
     || { echo "NO_APPROVAL: incomplete approval publication"; return 10; }
   [ "$(field "$REVIEW_STATE" status)" = APPROVED ] \
@@ -606,8 +604,8 @@ $FOOTER"
     case "$VERDICT" in
       APPROVE)
         judged 0
-        write_state APPROVED APPROVE true "$C_HEAD" "$C_TREE" "$(round_now)" exact_candidate_approved || exit 1
-        atomic_write "$APPROVED" < "$REVIEW_STATE" || exit 1
+        write_state APPROVED APPROVE true "$C_HEAD" "$C_TREE" "$(round_now)" exact_candidate_approved "$APPROVED" || exit 7
+        atomic_write "$REVIEW_STATE" < "$APPROVED" || exit 7
         echo "APPROVE head=$C_HEAD tree=$C_TREE"
         ;;
       REQUEST_CHANGES)

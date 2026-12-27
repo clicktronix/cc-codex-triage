@@ -34,6 +34,15 @@ required_dispatch_start() {
       echo "REQUIRED_THREAD_RESERVED: use the required review protocol for this thread" >&2
       return 10
     fi
+  else
+    # A dispatch may have completed between preflight and this lease.
+    # Keep its receipt intact for record, even on a direct driver invocation.
+    local rounds
+    rounds="$(bash "$ROUND_HELPER" "$ROUNDS_FILE")" || return 7
+    if [[ "$rounds" != "$(required_field "$candidate" round_before)" ]]; then
+      echo "ROUND_COMPLETED: record the finished reply before another dispatch" >&2
+      return 10
+    fi
   fi
   # Even a failed new reply makes the previous permission to deliver obsolete.
   rm -f "$STATE_DIR/$THREAD.approved" "$REQUIRED_RECEIPT" || return 7
