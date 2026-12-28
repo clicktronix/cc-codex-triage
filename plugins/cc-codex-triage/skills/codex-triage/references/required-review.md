@@ -22,7 +22,8 @@ The first round pins base, spec, and cap for the life of the thread; `renew` kee
    - `CONTRACT_EXISTS` names the thread that already reviews this base and spec: continue or renew there.
    - A base equal to the candidate is refused, since the range holds nothing to review.
 
-   After integrating the target into an approved candidate, see [Integration round](#integration-round).
+   After merging the target into an approved candidate, confirm the second parent is the intended
+   target tip and follow [Integration round](#integration-round). For final fixes after exhaustion, see [At the cap](#at-the-cap).
 
 2. Compose `$PROMPT`:
    - Every round: the intent and the full base-to-candidate scope. A closing or integration round
@@ -89,9 +90,9 @@ holds none.
   a user-authorized waiver, but only a fresh round can return `APPROVE`. Tracking an issue
   does not resolve a defect.
 - `NO_FINDINGS`: `REQUEST_CHANGES` without one located finding, a `path:line` whose path is a file of
-  the reviewed trees or an existing file outside them. The attempt is returned, once per set of
-  rounds; the next such reply counts as `REQUEST_CHANGES`. Begin again and ask for the findings
-  with their locations.
+  the reviewed trees or an existing file outside them. Ask for locations and repeat the round.
+  The first such rejection in a set returns its ordinary attempt. Each integration gets one
+  retry per merge. A closing round gets none. Further unlocated rejections count as `REQUEST_CHANGES`.
 - `NO_DECISION`: the reply does not hold exactly one bare `APPROVE` or `REQUEST_CHANGES` line, outside
   code fences and last. Begin again and name what was wrong with the reply.
 - `NO_REPLY`: no dispatch completed for the claim. Nothing is spent; `abort` it.
@@ -105,7 +106,7 @@ holds none.
 The set of rounds is used up, whatever its last result was. An approval already recorded still
 covers its own candidate. Take the first step that applies:
 
-1. **There are fixes since the last candidate a verdict covered.** Commit them and claim
+1. **There are fixes since the last verdict and the closing round is unused.** Commit them and claim
    `begin … --closing`, without asking. It reviews only those changes, and its `APPROVE` covers the
    candidate. Each set has one closing round: any reply spends it, a `STALE` one too, and a failed
    call does not. On `CLOSING_REFUSED` go on to step 2.

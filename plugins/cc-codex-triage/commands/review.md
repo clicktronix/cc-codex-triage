@@ -1,6 +1,6 @@
 ---
 description: Reviews existing code, a diff, a branch or a pasted third-party review in a persistent Codex thread. Use --required only when an owning workflow needs machine-checked approval for one exact clean candidate.
-argument-hint: '[--required --base <ref> --spec <path>] [--lens <name>] [--thread <name>] [--once] [--oneshot] [--cap N] [--background] [--model <m>] [--effort <e>] <intent or focus>'
+argument-hint: '[--required --base <ref> --spec <path> [--integration | --closing]] [--lens <name>] [--thread <name>] [--once] [--oneshot] [--cap N] [--background] [--model <m>] [--effort <e>] <intent or focus>'
 allowed-tools: Read, Bash(${CLAUDE_PLUGIN_ROOT}/scripts/thread-name.sh *), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/review-state.sh *), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/dispatch.sh *)
 ---
 
@@ -55,4 +55,5 @@ Send intent, scope and test evidence per the skill's Prompt boundary.
 ## Required review
 
 Read `${CLAUDE_PLUGIN_ROOT}/skills/codex-triage/references/required-review.md`
-for `--required`.
+for `--required`. Pass `--integration` or `--closing` through to `begin` only for the corresponding round.
+Neither flag applies to advisory reviews.
