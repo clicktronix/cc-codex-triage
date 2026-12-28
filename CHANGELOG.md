@@ -7,7 +7,6 @@ All notable changes to this project are documented in this file.
 
 ### Bug Fixes
 
-* **review:** preserve completed replies across retries ([03df350](https://github.com/clicktronix/cc-codex-triage/commit/03df350fb96dab6fdd9f5423a920b2b4b07d2751))
 * **review:** preserve completed replies across retries ([511feaa](https://github.com/clicktronix/cc-codex-triage/commit/511feaa22432e91d215f5bfd8bdea81f27bfda04))
 
 
