@@ -2,6 +2,18 @@
 
 All notable changes to this project are documented in this file.
 
+## [0.21.1](https://github.com/clicktronix/cc-codex-triage/compare/v0.21.0...v0.21.1) (2026-12-28)
+
+
+### Bug Fixes
+
+* **review:** preserve completed replies across retries ([511feaa](https://github.com/clicktronix/cc-codex-triage/commit/511feaa22432e91d215f5bfd8bdea81f27bfda04))
+
+
+### Documentation
+
+* **review:** clarify integration and closing rounds ([#35](https://github.com/clicktronix/cc-codex-triage/issues/35)) ([09c3282](https://github.com/clicktronix/cc-codex-triage/commit/09c328227235826caff7a2617c2f96ddbdd2d108))
+
 ## [0.21.0](https://github.com/clicktronix/cc-codex-triage/compare/v0.20.1...v0.21.0) (2026-12-24)
 
 
