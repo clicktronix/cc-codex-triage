@@ -404,6 +404,27 @@ while not pathlib.Path(os.environ['RELEASE']).exists(): time.sleep(.05)""")
         # Git-local maintenance needs no reviewer runtime and remains available.
         self.assertEqual(self.dispatch('--reset-only').returncode, 0)
 
+    def test_driver_checks_the_claim_again_under_the_lease(self):
+        token = self.begin()
+        self.assertEqual(self.dispatch('--strict').returncode, 0)
+        second = self.dispatch('--strict')
+        self.assertEqual(second.returncode, 10, second.stderr)
+        self.assertIn('ROUND_COMPLETED', second.stderr)
+        self.assertEqual((self.sd/'review.rounds').read_text().strip(), '1')
+        self.assertEqual(self.gate('record', 'review', token).returncode, 0)
+
+    def test_approval_publication_is_retryable(self):
+        token = self.begin()
+        self.assertEqual(self.dispatch('--strict').returncode, 0)
+        shim = self.root/'bin/mv'
+        shim.write_text('#!/bin/bash\ncase "$*" in *review.approved) exit 1 ;; esac\nexec /bin/mv "$@"\n')
+        shim.chmod(0o755)
+        self.assertEqual(self.gate('record', 'review', token).returncode, 7)
+        self.assertEqual(self.gate('check', 'review').returncode, 10)
+        shim.unlink()
+        self.assertEqual(self.gate('record', 'review', token).returncode, 0)
+        self.assertEqual(self.gate('check', 'review').returncode, 0)
+
     def test_strict_rejection_records_incomplete_receipt_without_approval(self):
         claim = self.begin()
         (self.root/'bin/codex').write_text(FAKE.replace('sys.stdin.read()',
