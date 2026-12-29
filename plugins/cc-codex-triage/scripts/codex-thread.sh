@@ -6,7 +6,7 @@
 # thread via `codex exec resume <UUID>` with Codex-managed conversation history.
 #
 # Usage:
-#   codex-thread.sh <thread-name> [--oneshot | --reset-only] [--require-existing] [--detach] [--read-only] [--search] [--strict]
+#   codex-thread.sh <thread-name> [--oneshot | --reset-only] [--require-existing] [--detach] [--read-only | --write] [--search] [--strict]
 #       Reads prompt from stdin. Echoes the assistant's final message to stdout.
 #       --reset-only        atomically clear persistent thread state under the
 #                           dispatch lease, without starting a Codex call.
@@ -17,9 +17,8 @@
 #       --topic <text>      one-line label for a NEW thread, ignored if the
 #                           thread already has one. Makes the thread findable
 #                           by subject rather than by name alone.
-#       --read-only         apply read-only sandbox on new AND resumed calls. A new thread
-#                           records its sandbox mode; a resume without the flag reuses it
-#                           (a thread with no recorded mode resumes read-only).
+#       --read-only         read-only sandbox (default, including resumes)
+#       --write             workspace-write for this /thread message only
 #       --search            request live web search on new AND resumed calls.
 #       --strict            exit 5 when tracked-file status changes.
 #       --detach            re-exec this dispatch in its OWN SESSION so it
@@ -51,7 +50,7 @@
 #   <thread>.dispatch-receipt actual required candidate and completion status.
 #   <thread>.last-usage.json   requested controls and observed token usage (cost unknown).
 #   <thread>.usage.jsonl       the same record appended for every completed round.
-#   <thread>.profile           model, effort and the sandbox mode the thread was created with
+#   <thread>.profile           model and effort
 #   <thread>.active           PID lease held while a dispatch is in flight.
 #   <thread>.stream           `pid=`/`path=` of the in-flight dispatch's Codex
 #                             JSONL stream, written with the lease and removed
@@ -84,7 +83,7 @@
 #   3   codex exec failed (initial or oneshot)
 #   4   codex exec resume failed (saved UUID preserved; /thread-new <thread> starts fresh)
 #   5   tracked-file mutation detected with --strict
-#   6   --require-existing set but no existing thread
+#   6   --require-existing found no thread, or --write found an invalid saved session ID
 #   7   invalid context directory or unsafe/unavailable thread state
 #   8   reserved (legacy missing-isolator error; Python is now required)
 #   9   --detach: ready-handshake timed out on a still-ALIVE child (spawn
@@ -128,6 +127,7 @@ ONESHOT=false
 REQUIRE_EXISTING=false
 DETACH=false
 READ_ONLY=false
+WRITE=false
 LIVE_SEARCH=false
 STRICT=false
 THREAD=""
@@ -155,6 +155,7 @@ while (( $# )); do
     --reset-only) RESET_ONLY=true; shift ;;
     --detach) DETACH=true; shift ;;
     --read-only) READ_ONLY=true; shift ;;
+    --write) WRITE=true; shift ;;
     --search) LIVE_SEARCH=true; shift ;;
     --strict) STRICT=true; shift ;;
     # INTERNAL, set only by this script's own detach launcher on the process it
@@ -181,7 +182,7 @@ while (( $# )); do
 done
 
 [[ -z "$THREAD" ]] && {
-  echo "usage: codex-thread.sh <thread-name> [--oneshot | --reset-only] [--require-existing] [--detach] [--read-only] [--search] [--strict]" >&2
+  echo "usage: codex-thread.sh <thread-name> [--oneshot | --reset-only] [--require-existing] [--detach] [--read-only | --write] [--search] [--strict]" >&2
   echo "exit codes: 0 ok, 1 usage, 2 required runtime unavailable, 3 exec failed, 4 resume failed, 5 tracked-file mutation (strict), 6 no existing thread, 7 invalid context/state, 9 --detach handshake timeout, 10 thread busy (lease or acquisition lock held by a live owner) — see --help" >&2
   exit 1
 }
@@ -192,6 +193,10 @@ if $ONESHOT && $REQUIRE_EXISTING; then
 fi
 if $DETACH && $ONESHOT; then
   echo "--detach and --oneshot are mutually exclusive (--detach hands off to a persistent re-exec; --oneshot keeps no thread state to hand off)." >&2
+  exit 1
+fi
+if $WRITE && { $READ_ONLY || $REQUIRE_EXISTING || $LIVE_SEARCH || $RESET_ONLY; }; then
+  echo "--write is only for a /thread message" >&2
   exit 1
 fi
 if $RESET_ONLY && { $ONESHOT || $REQUIRE_EXISTING || $DETACH || $READ_ONLY || $LIVE_SEARCH || $STRICT \
@@ -215,7 +220,7 @@ fi
 # Resolve a Git worktree root or a standalone directory consistently across
 # driver, watcher and inspection. Standalone state lives outside the directory.
 ROOT="$(bash "$SELF_DIR/state-dir.sh" --root)" || exit $?
-cd "$ROOT"
+cd "$ROOT" || exit 7
 GIT_ARGS=()
 if ! git rev-parse --show-toplevel >/dev/null 2>&1; then
   GIT_ARGS+=( --skip-git-repo-check )
@@ -622,19 +627,14 @@ fail_with_diag() {
 PROFILE_FILE="$STATE_DIR/${THREAD}.profile"
 record_round_profile() {  # after a completed round: keep the profile and the per-round usage
   $ONESHOT && return 0
-  if [[ -n "$MODEL$EFFORT$SANDBOX_STORE" && ! -L "$PROFILE_FILE" ]]; then
-    { printf 'model=%s\neffort=%s\n' "$MODEL" "$EFFORT"
-      [[ -z "$SANDBOX_STORE" ]] || printf 'sandbox=%s\n' "$SANDBOX_STORE"
-    } > "$PROFILE_FILE.tmp.$$" && mv "$PROFILE_FILE.tmp.$$" "$PROFILE_FILE"
+  if [[ ! -L "$PROFILE_FILE" ]]; then
+    printf 'model=%s\neffort=%s\n' "$MODEL" "$EFFORT" > "$PROFILE_FILE.tmp.$$" \
+      && mv "$PROFILE_FILE.tmp.$$" "$PROFILE_FILE"
   fi
   [[ -f "$STATE_DIR/$THREAD.last-usage.json" && ! -L "$STATE_DIR/$THREAD.usage.jsonl" ]] \
     && cat "$STATE_DIR/$THREAD.last-usage.json" >> "$STATE_DIR/$THREAD.usage.jsonl"
   return 0
 }
-
-# Explicit model/effort/--read-only apply to the dispatch that passes them. An omitted
-# model/effort reuses the thread profile above, else Codex configuration. The sandbox is
-# resolved once the saved session is known (see "resolve thread").
 
 # ── read prompt from stdin ────────────────────────────────────────────────
 if $RESET_ONLY; then
@@ -728,17 +728,10 @@ if ! $ONESHOT; then
 fi
 
 # ── thread profile, read under the lease ─────────────────────────────────
-# The profile (model, effort, sandbox) belongs to the incarnation the lease protects. Read before
-# the lease, a concurrent reset and --read-only call could recreate the thread between this read and the
-# resume, and the stale `sandbox=configured` would resume the NEW session without -s read-only
-# (Codex then upgrades its persisted policy to the current config) and be written back.
-# Without a saved session it describes none: a call that ended without a session ID wrote it.
-P_SANDBOX=""
+# Read the saved session profile under its lease: a concurrent reset can replace it.
 if ! $ONESHOT && ! $RESET_ONLY && [[ -s "$ID_FILE" && -f "$PROFILE_FILE" && ! -L "$PROFILE_FILE" ]]; then
   P_MODEL="$(sed -n 's/^model=//p' "$PROFILE_FILE" | head -1)"
   P_EFFORT="$(sed -n 's/^effort=//p' "$PROFILE_FILE" | head -1)"
-  P_SANDBOX="$(sed -n 's/^sandbox=//p' "$PROFILE_FILE" | head -1)"
-  case "$P_SANDBOX" in read-only|configured) ;; *) P_SANDBOX="" ;; esac
   if [[ -z "$MODEL" ]]; then MODEL="$P_MODEL"
   elif [[ -n "$P_MODEL" && "$MODEL" != "$P_MODEL" ]]; then
     echo "codex-thread: thread '$THREAD' changes model from $P_MODEL to $MODEL" >&2
@@ -760,7 +753,7 @@ if $RESET_ONLY; then
   # Preserve old state while owning the lease.
   ARCHIVE=""
   ARCHIVE_FILES=()
-  for suffix in id log log.1 rounds topic claim-prep candidate review-state review-loop approved dispatch-receipt last-usage.json usage.jsonl profile; do
+  for suffix in id log log.1 rounds topic claim-prep candidate review-state review-loop approved dispatch-receipt last-usage.json usage.jsonl profile edited; do
     source_file="$STATE_DIR/$THREAD.$suffix"
     [[ ! -L "$source_file" ]] || { echo "refusing symlinked reset source: $source_file" >&2; exit 7; }
     [[ -f "$source_file" ]] || continue
@@ -779,7 +772,7 @@ if $RESET_ONLY; then
   # new lifecycle starts from Codex configuration or the flags of its first dispatch.
   rm -f "$ID_FILE" "$ROUNDS_FILE" \
         "$STATE_DIR/${THREAD}.topic" "$STATE_DIR/${THREAD}.last-abort" \
-        "$PROFILE_FILE" "$STATE_DIR/${THREAD}.usage.jsonl" "$STATE_DIR/${THREAD}.last-usage.json"
+        "$PROFILE_FILE" "$STATE_DIR/$THREAD.edited" "$STATE_DIR/${THREAD}.usage.jsonl" "$STATE_DIR/${THREAD}.last-usage.json"
   if [[ -n "$ARCHIVE" ]]; then echo "RESET thread $THREAD"
   else echo "no saved state for $THREAD; nothing was reset"; fi
   exit 0
@@ -810,9 +803,13 @@ PRE_PORCELAIN="$(porcelain)"
 # ── resolve thread ─────────────────────────────────────────────────────────
 MODE=""
 SID=""
-if ! $ONESHOT && [[ -s "$ID_FILE" ]]; then
+if ! $ONESHOT && [[ -e "$ID_FILE" ]]; then
   SID="$(cat "$ID_FILE")"
   if ! [[ "$SID" =~ $UUID_RE ]]; then
+    if $WRITE; then
+      echo "Invalid saved session for '$THREAD'. Inspect it before an explicit /thread-new reset." >&2
+      exit 6
+    fi
     echo "WARN: saved session ID in $ID_FILE is not a valid UUID ('$SID'). Discarding and starting fresh." >&2
     rm -f "$ID_FILE"
     SID=""
@@ -825,26 +822,9 @@ if $REQUIRE_EXISTING && [[ -z "$SID" ]]; then
   exit 6
 fi
 
-# Sandbox follows the thread's origin. A thread records the mode it was created with
-# (`sandbox=read-only` when created with --read-only, else `sandbox=configured`, meaning
-# Codex's own configuration); a resume without --read-only reuses it, and an explicit
-# --read-only applies to that dispatch only. A saved thread with no recorded mode (created
-# before this was stored) falls back to read-only, the safe side, and stays unrecorded.
-SANDBOX_MODE=configured
-SANDBOX_STORE=""
-if $READ_ONLY; then SANDBOX_MODE=read-only; fi
-if ! $ONESHOT; then
-  if [[ -n "$P_SANDBOX" ]]; then
-    SANDBOX_STORE="$P_SANDBOX"
-    $READ_ONLY || SANDBOX_MODE="$P_SANDBOX"
-  elif [[ -z "$SID" ]]; then
-    SANDBOX_STORE="$SANDBOX_MODE"
-  elif ! $READ_ONLY; then
-    SANDBOX_MODE=read-only
-  fi
-fi
-SANDBOX_ARGS=()
-[[ "$SANDBOX_MODE" != read-only ]] || SANDBOX_ARGS+=( -s read-only )
+# Never inherit permissions from a saved session or the user's default sandbox.
+SANDBOX_MODE=read-only
+if $WRITE; then SANDBOX_MODE=workspace-write; fi
 
 # ── interruptible dispatch ────────────────────────────────────────────────
 # codex runs in the BACKGROUND with `wait`: bash defers a trap until the current
@@ -866,7 +846,19 @@ run_codex() {  # "$@" = the full codex argv; stdin/stdout already redirected by 
 
 # Capture actual required input, after the lease and before the paid call.
 REQUIRED_CLAIM=""
-if ! $ONESHOT; then required_dispatch_start || exit $?; fi
+if ! $ONESHOT; then
+  # A new begin sees our lease. A begin that already checked it still holds this lock
+  # or has published its claim for required_dispatch_start to see.
+  if $WRITE && [[ -e "$STATE_DIR/$THREAD.review-lock" ]]; then
+    echo "Review state busy for '$THREAD'. Check its status before editing." >&2
+    exit 10
+  fi
+  required_dispatch_start || exit $?
+  # An interrupted edit can leave changes. Keep this conversation out of required review.
+  if $WRITE && [[ ! -f "$STATE_DIR/$THREAD.edited" ]]; then
+    (set -C; : > "$STATE_DIR/$THREAD.edited") || exit 7
+  fi
+fi
 
 # ── dispatch ──────────────────────────────────────────────────────────────
 if $ONESHOT; then
@@ -874,7 +866,7 @@ if $ONESHOT; then
   # Throwaway: no thread tracking, no rollout persisted on the Codex side.
   # codex exec resume cannot continue an --ephemeral session — that is the point.
   CWD_FOR_CODEX="$ROOT"
-  if ! run_codex codex exec --json --ephemeral -C "$CWD_FOR_CODEX" ${SANDBOX_ARGS[@]+"${SANDBOX_ARGS[@]}"} \
+  if ! run_codex codex exec --json --ephemeral -C "$CWD_FOR_CODEX" -s "$SANDBOX_MODE" \
         ${GIT_ARGS[@]+"${GIT_ARGS[@]}"} ${OVERRIDES[@]+"${OVERRIDES[@]}"} \
         -o "$OUT_FILE" - <<< "$PROMPT" > "$JSONL_FILE" 2>&1; then
     fail_with_diag 3 "codex exec FAILED (oneshot)."
@@ -885,7 +877,7 @@ if $ONESHOT; then
 elif [[ -n "$SID" ]]; then
   MODE="resume($SID)"
   # Parent exec flags apply to resume too; explicit per-call controls win.
-  if ! run_codex codex exec --json -C "$ROOT" ${SANDBOX_ARGS[@]+"${SANDBOX_ARGS[@]}"} \
+  if ! run_codex codex exec --json -C "$ROOT" -s "$SANDBOX_MODE" \
         ${GIT_ARGS[@]+"${GIT_ARGS[@]}"} ${OVERRIDES[@]+"${OVERRIDES[@]}"} resume "$SID" \
         -o "$OUT_FILE" - <<< "$PROMPT" > "$JSONL_FILE" 2>&1; then
     fail_with_diag 4 \
@@ -902,7 +894,7 @@ else
   MODE="initial"
   # Pin cwd via -C so initial dispatch isn't sensitive to who launches the script.
   CWD_FOR_CODEX="$ROOT"
-  if ! run_codex codex exec --json -C "$CWD_FOR_CODEX" ${SANDBOX_ARGS[@]+"${SANDBOX_ARGS[@]}"} \
+  if ! run_codex codex exec --json -C "$CWD_FOR_CODEX" -s "$SANDBOX_MODE" \
         ${GIT_ARGS[@]+"${GIT_ARGS[@]}"} ${OVERRIDES[@]+"${OVERRIDES[@]}"} \
         -o "$OUT_FILE" - <<< "$PROMPT" > "$JSONL_FILE" 2>&1; then
     fail_with_diag 3 "codex exec FAILED (initial)."
@@ -928,8 +920,7 @@ fi
 # ── tracked-file mutation guard (post) ────────────────────────────────────
 # Limitation: git status --porcelain only detects status TRANSITIONS. If a file
 # was already dirty before the dispatch and Codex changes its content further,
-# the porcelain line is unchanged and this guard will not fire. Commit/stash WIP
-# or use `--read-only` for stronger protection.
+# the porcelain line is unchanged and this guard will not fire. Inspect the diff after an edit.
 STRICT_MUTATION_EXIT=false
 if [[ -n "$REPO_ROOT" ]]; then
   POST_PORCELAIN="$(porcelain)"
@@ -940,7 +931,7 @@ if [[ -n "$REPO_ROOT" ]]; then
     echo "WARN: tracked-file status changed during codex dispatch ($MODE)." >&2
     echo "Diff (pre vs post):" >&2
     diff <(echo "$PRE_PORCELAIN") <(echo "$POST_PORCELAIN") >&2 || true
-    echo "Codex was likely run with a writable sandbox. Inspect the working tree before continuing." >&2
+    echo "Inspect the working tree before continuing." >&2
     # Exit 5 is deferred until AFTER the audit log append below — the one
     # exchange you most want in the log is the suspicious one.
     $STRICT && STRICT_MUTATION_EXIT=true

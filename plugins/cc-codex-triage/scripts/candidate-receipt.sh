@@ -27,7 +27,7 @@ required_dispatch_start() {
   done
   # A thread with required state takes only its pending claim, so a direct or /thread dispatch
   # is refused here, before it could revoke the recorded approval.
-  if [[ "$(required_field "$STATE_DIR/$THREAD.review-state" status)" != PENDING ]]; then
+  if $WRITE || [[ "$(required_field "$STATE_DIR/$THREAD.review-state" status)" != PENDING ]]; then
     local mode
     mode="$(bash "$SELF_DIR/review-state.sh" mode "$THREAD")" || return $?
     if [[ "$mode" == required ]]; then

@@ -12,7 +12,7 @@ Persistent Codex CLI conversations for Claude Code, scoped to a Git worktree or 
 - `/plan`: plan or architecture stress-test.
 - `/reply`: reply to an existing Codex thread.
 - `/debate`: bounded design disagreement; the thread log keeps the full exchange.
-- `/thread`: arbitrary named conversation.
+- `/thread`: named conversation. Add `--write` for one message with workspace edits.
 - `/thread-list`, `/thread-new`, `/status`: inspect or reset local state.
 
 Commands are namespaced: `/cc-codex-triage:review`,
@@ -139,8 +139,9 @@ Keep a thread until delivery and archive needed history before removing it. Expl
 resets archive prior state to `<thread>.archive.*`; `/status` reports archives and
 nothing deletes them.
 
-`--model` and `--effort` are accepted by every dispatching command and, like the sandbox,
-are recorded per thread (see the skill's Threads section).
+`--model` and `--effort` are accepted by every dispatching command and saved per thread.
+Every message defaults to read-only, including replies and required review. Only
+`/thread --write` selects `workspace-write`. Inspect the diff even after failure.
 `<thread>.last-usage.json` and `<thread>.usage.jsonl` hold requested controls and token
 usage. Diagnostic tails mask API keys and tokens.
 
