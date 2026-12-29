@@ -17,7 +17,7 @@ inside a task whose owner authorized calls ([Ownership](#ownership)). Route it t
 | One plan or design to stress-test | `/plan` |
 | Two or more defensible positions to contest | `/debate` |
 | Answer to something Codex asked in an existing thread | `/reply` |
-| Arbitrary named writable conversation (user-only: the model cannot invoke it) | `/thread` |
+| Named conversation or explicit edit (user only) | `/thread` |
 | Inspect or reset local state | `/status`, `/thread-list`, `/thread-new` |
 
 ## Ownership
@@ -67,10 +67,10 @@ names them, and later dispatches reuse them. An explicit different value replace
 and the driver prints the change. Until something is recorded, Codex's own configuration applies.
 `--oneshot` records nothing.
 
-**Sandbox.** A thread keeps the sandbox it was created with. Created with `--read-only` (`/ask`,
-`/research`, `/debate`), every later call on it is read-only, `/reply` included. Created without it
-(`/review`, `/plan`, `/thread`), it runs in Codex's configured sandbox. `--read-only` on a later
-call applies to that call only. A thread with no recorded sandbox resumes read-only.
+**Sandbox.** Every call uses `read-only` by default, including required review and replies.
+Only an explicit `/thread --write` selects `workspace-write` for one message. Reject `--write`
+on all other commands. The owner runs checks that need writes and provides the evidence.
+Use a separate thread for required review after edits.
 
 **Required-review threads.** Approval comes only from `/review --required` and its machine marker,
 never from prose or `/status`. Such a thread is reserved: advisory commands run
@@ -94,7 +94,7 @@ On a non-zero exit, act per this table.
 | 3 | `codex exec` failed (new thread or `--oneshot`) | Read the printed diagnostic before retrying |
 | 4 | Resume failed; saved session kept | Recover as above |
 | 5 | Tracked files changed under `--strict` (required review only) | Show the diff; inspect before continuing |
-| 6 | `--require-existing` found no thread | Start one with `/ask`, `/review` or `/plan` |
+| 6 | Missing reply thread or invalid saved ID on `--write` | For a missing thread, start one. For an invalid ID, inspect state before an explicit `/thread-new` reset. |
 | 7 | Invalid context directory, unsafe state or a busy lock | Follow the diagnostic; retry when it says busy |
 | 8 | Several threads match, or a saved review may belong to another branch | Ask once which to use, then pass it with `--thread` |
 | 10 | Thread busy, or a `review-state.sh` outcome named on stderr | Wait for a busy thread or use another `--thread`; otherwise follow the named marker |
@@ -102,7 +102,7 @@ On a non-zero exit, act per this table.
 | 13 | Candidate not clean, or spec untracked or a symlink; nothing was claimed | The owner commits or cleans it, then repeat `begin` |
 | 14 | Prompt header or footer differs from the claim; nothing was dispatched | Rebuild it with `review-state.sh header` and `footer` |
 | 20 | Long dispatch still running; the worker is unaffected | See Long dispatches; do not dispatch the turn again |
-| 21 | Watched dispatch left no status record; outcome unconfirmed | Treat as failure; read `/status` and the thread log before retrying |
+| 21 | Unconfirmed launch or missing final status | Treat as failure; read `/status`, the log and the diff before retrying |
 
 When invoking Bash, use the resolved plugin script path and concrete arguments from the
 recipe. Run a resolver or guard separately when the host cannot match a compound command

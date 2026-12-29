@@ -278,28 +278,73 @@ read_oneshot="$(tr '\0' '\n' < "$T/read-oneshot.argv")"
   && ok "--read-only also reaches a one-shot dispatch" \
   || bad "oneshot --read-only was not forwarded: $read_oneshot"
 
-echo "== a resume uses the sandbox the thread was created with =="
+echo "== --write applies to one thread message only =="
 rm -rf "$SD"
-has_s() { grep -qx -- '-s' <<<"$1"; }
-sb_argv() { FAKE_CODEX_ARGV="$T/sb.argv" run "$@"; tr '\0' '\n' < "$T/sb.argv"; }
-sb_argv sb-ask --read-only >/dev/null
-A="$(sb_argv sb-ask)"
-[[ "$(next_after "$A" '-s')" == read-only ]] \
-  && ok "a thread created read-only (ask/research) replies read-only without the flag" || bad "ask-thread reply argv: $A"
-sb_argv sb-rev >/dev/null
-A="$(sb_argv sb-rev)"
-! has_s "$A" \
-  && ok "a thread created with the configured sandbox (review/plan/thread) replies in it" || bad "review-thread reply argv: $A"
-A="$(sb_argv sb-rev --read-only)"; A2="$(sb_argv sb-rev)"
-[[ "$(next_after "$A" '-s')" == read-only ]] && ! has_s "$A2" \
-  && ok "an explicit --read-only applies to that dispatch only" || bad "explicit override argv: $A / $A2"
-sb_argv sb-old --read-only >/dev/null
-sed -i.bak '/^sandbox=/d' "$SD/sb-old.profile" 2>/dev/null; rm -f "$SD/sb-old.profile.bak"
-A="$(sb_argv sb-old)"
-[[ "$(next_after "$A" '-s')" == read-only ]] \
-  && ok "a saved thread with no recorded sandbox resumes read-only" || bad "legacy thread argv: $A"
-fresh sb-ask; A="$(sb_argv sb-ask)"
-! has_s "$A" && ok "a thread started after a reset has its own mode" || bad "argv after a reset: $A"
+sb_argv() { : > "$T/sb.argv"; FAKE_CODEX_ARGV="$T/sb.argv" run "$@"; [[ "$RC" == 0 ]] || return 1; tr '\0' '\n' < "$T/sb.argv"; }
+A="$(sb_argv sb --write)"
+[[ "$(next_after "$A" '-s')" == workspace-write ]] && ok "explicit edit" || bad "edit argv: $A"
+A="$(sb_argv sb --require-existing)"
+[[ "$(next_after "$A" '-s')" == read-only ]] && ok "reply drops write access" || bad "reply argv: $A"
+A="$(sb_argv sb --write)"
+[[ "$(next_after "$A" '-s')" == workspace-write ]] && ok "explicit resumed edit" || bad "resume argv: $A"
+A="$(sb_argv sb)"
+[[ "$(next_after "$A" '-s')" == read-only ]] && ok "ordinary resume is read-only" || bad "resume argv: $A"
+A="$(sb_argv sb --write --oneshot)"
+[[ "$(next_after "$A" '-s')" == workspace-write ]] && ok "explicit ephemeral edit" || bad "oneshot argv: $A"
+for conflict in --read-only --require-existing --search --reset-only; do
+  run sb --write "$conflict"
+  [[ "$RC" -eq 1 ]] && ok "write rejects $conflict" || bad "write with $conflict rc=$RC"
+done
+printf 'status=PENDING\n' > "$SD/reserved.review-state"
+run reserved --write
+[[ "$RC" -eq 10 ]] && ok "pending review refuses write" || bad "write on required thread rc=$RC"
+
+echo "== a writable dispatch never replays an uncertain launch =="
+WRAPPER="${DRIVER%codex-thread.sh}dispatch.sh"
+# Exercise the actual recipe, including dispatch.sh's detached child.
+recipe="$(awk '/^   ```bash/{body=1;next} body && /```/{exit} body' "${WRAPPER%/scripts/dispatch.sh}/commands/thread.md")"
+for access in read-only workspace-write; do
+  call="$recipe"
+  if [[ "$access" == workspace-write ]]; then
+    call="$(sed '/dispatch.sh"/s/"\$THREAD"/"$THREAD" --write/' <<<"$recipe")"
+  fi
+  OUT="$(CLAUDE_PLUGIN_ROOT="${WRAPPER%/scripts/dispatch.sh}" THREAD=sample WRITE=0 ONESHOT="" PROMPT=test \
+    FAKE_CODEX_ARGV="$T/$access.argv" bash -c "$call" 2>"$T/err")"; RC=$?
+  A="$(tr '\0' '\n' < "$T/$access.argv")"
+  [[ "$RC" -eq 0 && "$(next_after "$A" -s)" = "$access" ]] \
+    && ok "detached recipe selects $access" || bad "detached recipe $access rc=$RC argv=$A"
+done
+mkdir -p "$T/no-ready"
+cat > "$T/no-ready/cat" <<'SHIM'
+#!/bin/bash
+case "${1:-}" in *.ready.*) exit 1 ;; esac
+exec /bin/cat "$@"
+SHIM
+chmod +x "$T/no-ready/cat"
+OUT="$(PATH="$T/no-ready:$PATH" FAKE_CODEX_MUTATE="$T/edits" bash "$WRAPPER" author --write <<<edit 2>"$T/err")"; RC=$?
+[[ "$RC" -eq 21 && "$(wc -l < "$T/edits")" -eq 1 ]] && ok "unknown launch wrote once" || bad "edits rc=$RC count=$(wc -l < "$T/edits")"
+# An option value named --write does not enable editing.
+OUT="$(PATH="$T/no-ready:$PATH" bash "$WRAPPER" label --topic --write <<<read 2>"$T/err")"; RC=$?
+[[ "$RC" -eq 0 && "$OUT" = FAKE_REPLY ]] && ok "label is not a write flag" || bad "label rc=$RC"
+git commit --allow-empty -qm candidate
+bash "${DRIVER%codex-thread.sh}review-state.sh" begin author --base HEAD^ --spec f.txt > "$T/begin" 2>&1; RC=$?
+[[ "$RC" -eq 10 ]] && grep -q ADVISORY_THREAD "$T/begin" && ok "a writer cannot approve its edits" || bad "writer began review rc=$RC"
+# Simulate begin after it has checked for a live dispatch but before it publishes the claim.
+mkdir "$SD/starting.review-lock"
+printf '%s\n' "$$" > "$SD/starting.review-lock/owner"
+run starting --write
+[[ "$RC" -eq 10 && ! -e "$SD/starting.edited" && ! -e "$SD/starting.id" ]] \
+  && ok "edit refuses an in-progress claim" || bad "edit raced a claim rc=$RC"
+rm "$SD/starting.review-lock/owner"
+rmdir "$SD/starting.review-lock"
+run broken
+for invalid in bad-id ''; do
+  printf '%s' "$invalid" > "$SD/broken.id"
+  run broken --write
+  [[ "$RC" -eq 6 && -e "$SD/broken.id" && "$(cat "$SD/broken.id")" = "$invalid" ]] && ok "write refuses invalid saved session" || bad "write with invalid id rc=$RC"
+done
+run author --reset-only
+[[ "$RC" -eq 0 && ! -e "$SD/author.edited" ]] && ok "reset retires author state" || bad "author state survived reset"
 
 echo "== Codex, not the driver, knows the effort levels =="
 run t7 --effort max; [[ "$RC" -eq 0 ]] && ok "a level the driver has never heard of is forwarded" || bad "effort max rc=$RC"
@@ -406,10 +451,13 @@ grep -q 'no_id_here' "$SD/a8.last-error.jsonl" 2>/dev/null && ok "diag holds the
 [[ -s "$SD/a8.log" ]] && ok "audit record written despite no .id" || bad "log is empty/missing on the no-UUID path"
 grep -q 'round=0' "$SD/a8.log" 2>/dev/null && ok "logged as round=0 (paid, but belongs to no resumable thread)" || bad "round marker: $(sed -n 1p "$SD/a8.log" 2>/dev/null)"
 grep -q '^  FAKE_REPLY$' "$SD/a8.log" 2>/dev/null && ok "the reply body is in the audit record" || bad "reply body missing from the log"
-FAKE_CODEX_NOUUID=1 run a8 --read-only --model m-lost
-FAKE_CODEX_ARGV="$T/a8.argv" run a8
-A="$(tr '\0' '\n' < "$T/a8.argv")"
-[[ "$RC" -eq 0 && "$A" != *read-only* && "$A" != *m-lost* ]] && ok "a call that saved no session leaves its sandbox and model to no one" || bad "profile of a lost session: $A"
+FAKE_CODEX_NOUUID=1 run a8 --write --model m-lost
+for call in fresh resume; do
+  FAKE_CODEX_ARGV="$T/a8.argv" run a8
+  A="$(tr '\0' '\n' < "$T/a8.argv")"
+  [[ "$RC" -eq 0 && "$(next_after "$A" -s)" == read-only && "$A" != *m-lost* ]] \
+    && ok "$call does not inherit a lost session's model or write access" || bad "$call after a lost session: $A"
+done
 
 echo "== lease: .active holds the dispatching PID during dispatch, gone after =="
 rm -rf "$SD"
@@ -1584,9 +1632,7 @@ ESC_OUT="$(printf '{"type":"error","message":"{\\"error\\":{\\"api_key\\":\\"SYN
   && ok "escaped api_key and token values are masked" || bad "escaped redaction: $ESC_OUT"
 
 echo "== a resume reads the thread profile under the lease, not before it =="
-# Resumer B reaches its stdin read (a cat shim signals it) and waits. Meanwhile A recreates the same
-# thread read-only after a reset. B must then resume the NEW incarnation read-only: a profile read
-# before the lease would still say `sandbox=configured` and B would drop -s read-only and write it back.
+# Pause the resumer at stdin. The new session's model must win after the reset.
 rm -rf "$SD"; mkdir -p "$T/racebin"
 cat > "$T/racebin/cat" <<'SHIM'
 #!/bin/bash
@@ -1594,22 +1640,22 @@ if [ "$#" -eq 0 ]; then : > "$RACE_READY"; fi
 exec /bin/cat "$@"
 SHIM
 chmod +x "$T/racebin/cat"
-run race
+run race --model old-model
 rm -f "$T/race.ready" "$T/race.done"
 RACE_READY="$T/race.ready" FAKE_CODEX_ARGV="$T/race-b.argv" PATH="$T/racebin:$PATH" \
   bash "$DRIVER" race < <(while [[ ! -e "$T/race.done" ]]; do sleep 0.05; done; echo reply) >/dev/null 2>"$T/race-b.err" &
 RACE_B=$!
 for _ in $(seq 200); do [[ -e "$T/race.ready" ]] && break; sleep 0.05; done
 [[ -e "$T/race.ready" ]] && ok "resumer reached its prompt read" || bad "resumer never reached its prompt read"
-fresh race --read-only
+fresh race --model new-model
 : > "$T/race.done"
 wait "$RACE_B"; RACE_RC=$?
 race_argv="$(tr '\0' '\n' < "$T/race-b.argv")"
 [[ "$RACE_RC" -eq 0 && "$(next_after "$race_argv" '-s')" == read-only ]] \
   && ok "the resume of a concurrently recreated read-only thread keeps -s read-only" \
   || bad "raced resume argv (rc=$RACE_RC): $race_argv"
-grep -qx 'sandbox=read-only' "$SD/race.profile" \
-  && ok "the raced resume does not write the stale sandbox back" || bad "profile after race: $(cat "$SD/race.profile")"
+[[ "$(next_after "$race_argv" '-m')" == new-model ]] && grep -qx 'model=new-model' "$SD/race.profile" \
+  && ok "the raced resume uses the new model" || bad "profile after race: $(cat "$SD/race.profile")"
 
 echo "== --oneshot skips the advisory guard and leaves a reserved thread untouched =="
 # Against a pending claim that dispatch.sh's preflight would refuse.

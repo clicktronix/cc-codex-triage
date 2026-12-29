@@ -27,7 +27,6 @@ Follow-up questions on a thread continue it, so Codex keeps the earlier answers.
    ```
 
 3. Dispatch as the skill's Long dispatches says. Append `--topic <text>`, `--model <m>` and `--effort <e>` to the `dispatch.sh` line only when supplied.
-   `--read-only` makes the thread read-only from creation (see the skill's Sandbox paragraph).
 
    ```bash
    [[ -n "$ONESHOT" ]] || "${CLAUDE_PLUGIN_ROOT}/scripts/review-state.sh" advisory-check "$THREAD" || exit $?

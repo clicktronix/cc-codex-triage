@@ -51,12 +51,13 @@ case "$WAIT" in ''|*[!0-9]*) WAIT=540 ;; esac
 # review-branch` made this watch a thread called "gpt-5-codex" while the driver
 # correctly dispatched to review-branch — the handshake succeeded and the
 # watcher then polled a thread that does not exist.
-THREAD=""; ONESHOT=false; BACKGROUND=false; skip_next=false; ARGS=()
+THREAD=""; WRITE=false; ONESHOT=false; BACKGROUND=false; skip_next=false; ARGS=()
 for a in "$@"; do
   if $skip_next; then skip_next=false; ARGS+=("$a"); continue; fi
   case "$a" in
     --background) BACKGROUND=true; WAIT="${CC_DETACH_WATCH_TIMEOUT:-2700}"; continue ;;   # ours: the driver never sees it
     --oneshot) ONESHOT=true ;;
+    --write) WRITE=true ;;
     --detach)  ;;                                  # we add it ourselves
     --model|--effort|--topic) skip_next=true ;;
     -*)        ;;
@@ -86,11 +87,16 @@ if [ "$rc" -ne 0 ]; then
 fi
 
 # Detach. A missing runtime cannot be repaired by retrying in the foreground.
-# Other handshake failures retain the direct-call fallback.
+# Only read-only calls may fall back to a direct call after an uncertain launch.
 LAUNCH="$(printf '%s' "$PROMPT" | bash "$DRIVER" "$@" --detach 2>&1)"; rc=$?
 if [ "$rc" -ne 0 ] || ! printf '%s' "$LAUNCH" | grep -q '^DETACHED pid='; then
   printf '%s\n' "$LAUNCH" >&2
   [ "$rc" -eq 2 ] && exit "$rc"
+  if $WRITE; then
+    case "$rc" in 1|6|7|10) exit "$rc" ;; esac
+    echo "dispatch.sh: edit outcome unconfirmed. Inspect /status, the log and the diff before retrying." >&2
+    exit 21
+  fi
   printf '%s' "$PROMPT" | bash "$DRIVER" "$@"
   exit $?
 fi

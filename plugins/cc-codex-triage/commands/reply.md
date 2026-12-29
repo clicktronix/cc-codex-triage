@@ -29,8 +29,7 @@ Continue the existing conversation under the shared skill's Ownership and Prompt
    - **Finding you disagree with** → push back with file:line evidence.
 
 5. Compose a concise reply that answers what Codex asked, with the evidence, and send it through
-   the dispatch wrapper, which survives long Codex runs. The thread keeps the sandbox it was
-   created with, so the reply passes no sandbox flag (see the skill's Sandbox paragraph).
+   the dispatch wrapper, which survives long Codex runs. Replies are always read-only.
    Append `--model <m>` and `--effort <e>` to the `dispatch.sh` line only when supplied.
 
    ```bash

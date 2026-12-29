@@ -347,6 +347,7 @@ $FOOTER"
 
   begin)
     assert_no_live_dispatch
+    [ ! -e "$STATE_DIR/$THREAD.edited" ] || die 10 "ADVISORY_THREAD: use a separate review thread for an editor's work"
     shift 2
     BASE_REF=""; SPEC_PATH=""; CAP=""; INTEGRATION=false; CLOSING=false
     while [ $# -gt 0 ]; do

@@ -5,6 +5,10 @@ It keeps named threads and exact-candidate required approval, with bounded
 review loops and long-review handoff. General research/debate also work outside Git. Requires Python 3.8+ and Codex CLI.
 Ask/research/plan/review/reply/debate support bounded calls from an authorized owning workflow.
 
+**Breaking change.** `/review`, `/plan`, `/thread` and `/reply` now run read-only by default,
+even in a previously writable session. Only `/thread --write` enables edits for one message.
+Run checks that need writes in the owning workflow. Use a separate thread for required review.
+
 ## Install
 
 ```text
@@ -19,6 +23,7 @@ Use commands through the namespace, for example:
 /cc-codex-triage:plan --lens pre-mortem wiki/PLANS/change.md
 /cc-codex-triage:ask --thread feature-x how is retry state represented?
 /cc-codex-triage:research --thread job-recovery compare recovery approaches using current docs and this repository
+/cc-codex-triage:thread --write billing Fix the rounding example in docs/billing.md
 ```
 
 The available commands are `/ask`, `/research`, `/review`, `/plan`, `/reply`, `/debate`,
