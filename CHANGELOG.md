@@ -2,6 +2,17 @@
 
 All notable changes to this project are documented in this file.
 
+## [0.22.0](https://github.com/clicktronix/cc-codex-triage/compare/v0.21.1...v0.22.0) (2026-12-29)
+
+
+### ⚠ BREAKING CHANGES
+
+* **thread:** Review, plan, thread and reply now default to read-only. Use /thread --write for one editing request and a separate thread for required review.
+
+### Features
+
+* **thread:** require explicit write access for each edit ([#37](https://github.com/clicktronix/cc-codex-triage/issues/37)) ([7ff8471](https://github.com/clicktronix/cc-codex-triage/commit/7ff8471cda2fb32a784ad83b1d5fd38b4acbbc9d))
+
 ## [0.21.1](https://github.com/clicktronix/cc-codex-triage/compare/v0.21.0...v0.21.1) (2026-12-28)
 
 
